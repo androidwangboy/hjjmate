@@ -1073,13 +1073,18 @@ public class DocumentExtractTool {
 
     private ExtractedContent extractXlsx(Path path, String options, List<String> attempts, ImageContext imageContext) throws Exception {
         long t = System.currentTimeMillis();
-        // 修改人:祝奔；时间：2026-11-18T11:29:06.231Z；修改原因/内容：Excel 优先用 POI ClientAnchor 精确内联图片；无图片时回退 Tika；代码来源：AI生成
-        if (imageContext != null && officeImageExtractor != null) {
-            String rich = officeImageExtractor.extractXlsx(path, imageSink(imageContext));
+        // 修改人:祝奔；时间：2026-11-27T14:18:38.715+08:00；修改原因/内容：Excel 提取统一先走 OfficeImageExtractor；有图片上下文时内联图片，sink 为 null 时仍返回纯文本，失败再回退 Tika；代码来源：AI生成
+        if (officeImageExtractor != null) {
+            ImageSink sink = imageSink(imageContext);
+            String rich = officeImageExtractor.extractXlsx(path, sink);
+            long poiElapsed = System.currentTimeMillis() - t;
             if (rich != null && !rich.isBlank()) {
-                attempts.add("poi-xlsx(images): 成功 (" + (System.currentTimeMillis() - t) + "ms)");
-                return new ExtractedContent(rich, "poi-xlsx-images", 0);
+                attempts.add(sink == null
+                        ? "poi-xlsx: 成功 (" + poiElapsed + "ms)"
+                        : "poi-xlsx(images): 成功 (" + poiElapsed + "ms)");
+                return new ExtractedContent(rich, sink == null ? "poi-xlsx" : "poi-xlsx-images", 0);
             }
+            attempts.add("poi-xlsx: 无有效结果，回退 Tika (" + poiElapsed + "ms)");
         }
         String text = TikaExtractor.extract(path);
         long elapsed = System.currentTimeMillis() - t;

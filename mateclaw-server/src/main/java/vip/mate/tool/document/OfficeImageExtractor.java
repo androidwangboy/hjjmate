@@ -119,10 +119,11 @@ public class OfficeImageExtractor {
      * Excel：用 POI 逐 sheet / 行 / 单元格输出文本；用 XSSFDrawing 的图片锚点（ClientAnchor）
      * 把图片精确插到其锚定的行、列位置。
      *
-     * @return 带内联图片引用的文本；无图片或解析失败时返回 null（由调用方回退）
+     * 修改人:祝奔；时间：2026-11-27T14:18:38.715+08:00；修改原因/内容：补充 sink 为 null 时返回纯文本的契约说明；代码来源：AI生成
+     * @return sink 非 null 且有图片时返回带内联图片引用的文本；sink 为 null 时返回纯文本；解析失败返回 null（由调用方回退）
      */
+    // 修改人:祝奔；时间：2026-11-27T14:18:38.715+08:00；修改原因/内容：extractXlsx 在 sink==null 时不再提前返回，改为跳过图片落盘但仍用 POI 提取表格文本；代码来源：AI生成
     public String extractXlsx(Path path, ImageSink sink) {
-        if (sink == null) return null;
         int[] counter = {0};
         StringBuilder out = new StringBuilder();
         DataFormatter formatter = new DataFormatter();
@@ -138,8 +139,11 @@ public class OfficeImageExtractor {
              InputStream is = Files.newInputStream(path);
              XSSFWorkbook wb = new XSSFWorkbook(is)) {
 
-            imagesBySheet = collectXlsxAnchors(zip, sink, counter);
-            wpsImageIdToPath = parseWpsCellImages(zip);
+            // 修改人:祝奔；时间：2026-11-27T14:18:38.715+08:00；修改原因/内容：仅在有图片 sink 时解析锚点与 WPS 图片映射，避免无落盘场景做无用功；代码来源：AI生成
+            if (sink != null) {
+                imagesBySheet = collectXlsxAnchors(zip, sink, counter);
+                wpsImageIdToPath = parseWpsCellImages(zip);
+            }
             for (int s = 0; s < wb.getNumberOfSheets(); s++) {
                 Sheet sheet = wb.getSheetAt(s);
                 out.append("# ").append(sheet.getSheetName()).append("\n\n");
@@ -162,7 +166,8 @@ public class OfficeImageExtractor {
                             if (cell != null && cell.getCellType() != CellType.BLANK) {
                                 // 修改人:祝奔；时间：2026-11-18T12:58:30.117Z；修改原因/内容：WPS 嵌入单元格图片是 =DISPIMG("ID_xxx",1) 公式，
                                 // 按公式里的 imageId 落盘图片并就地内联；同时抑制公式文本显示；代码来源：AI生成
-                                String dispimgId = extractWpsDispimgId(cell);
+                                // 修改人:祝奔；时间：2026-11-27T14:18:38.715+08:00；修改原因/内容：sink 为空时不解析 DISPIMG，避免把公式单元格判为图片导致文本丢失；代码来源：AI生成
+                                String dispimgId = sink != null ? extractWpsDispimgId(cell) : null;
                                 boolean isImageCell = false;
                                 if (dispimgId != null && counter[0] < MAX_IMAGES) {
                                     String mediaPath = wpsImageIdToPath.get(dispimgId);
@@ -210,6 +215,10 @@ public class OfficeImageExtractor {
         } catch (Exception e) {
             log.warn("[OfficeImage] xlsx parse failed for {}: {}", path.getFileName(), e.toString());
             return null;
+        }
+        // 修改人:祝奔；时间：2026-11-27T14:18:38.715+08:00；修改原因/内容：sink 为 null（无图片落盘上下文）时直接返回 POI 文本，保证文字获取不受图片生成影响；代码来源：AI生成
+        if (sink == null) {
+            return out.toString();
         }
         boolean hasAnyImage = imagesBySheet.values().stream()
                 .anyMatch(m -> m.values().stream().anyMatch(c -> !c.isEmpty()))
