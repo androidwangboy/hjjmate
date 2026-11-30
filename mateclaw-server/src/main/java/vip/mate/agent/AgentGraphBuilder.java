@@ -1769,6 +1769,7 @@ public class AgentGraphBuilder {
                 - extract_document_text(filePath="...") - general document extraction
                 - extract_pdf_text(filePath="...") - for PDF files
                 - extract_docx_text(filePath="...") - for Word documents
+                - extract_docx_tables(filePath="...") - get table info for Word documents
 
                 Example workflow for document:
                 1. detect_file_type(filePath="/path/to/document.pdf")

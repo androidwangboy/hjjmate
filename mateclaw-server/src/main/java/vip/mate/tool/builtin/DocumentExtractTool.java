@@ -305,17 +305,10 @@ public class DocumentExtractTool {
     }
 
     @Tool(description = """
-        用 Mammoth 将 DOCX 转为语义化 HTML，再提取其中所有表格并还原为结构化 JSON。
+        用 Mammoth 将 DOCX 转为语义化 HTML，再提取其中所有html标签。
 
         与 extract_document_text 的区别：普通文本抽取会把表格压平成字符串，丢失行列关系；
-        本工具专门保留表格的网格语义，便于模型理解合并单元格的表达方式。
-
-        返回的 tables 数组中，每张表包含：
-        - rowCount / columnCount: 网格行列数（列数由所有行的跨度推导，不取单行 td 数量）
-        - cells: 每个真实单元格的锚点 {row, col, rowSpan, colSpan, text, header, merged}
-          * row/col 为 0 基网格起点；rowSpan>1 表示向下合并，colSpan>1 表示向右合并
-        - grid: 二维网格数组。null 表示该位置被某个跨行/跨列单元格覆盖，空字符串表示真空单元格
-        - merges: 合并单元格的自然语言摘要，如 "(0,0) 部门 向下合并 2 行"
+        本工具专门保留HTML标签，便于模型理解合并单元格的表达方式。
 
         实现流程：Mammoth 转 HTML → 写系统临时文件 → jsoup 从文件读回 → 还原网格 → 清理临时文件。
         仅支持 .docx；旧版二进制 .doc 请先转换。
@@ -323,6 +316,7 @@ public class DocumentExtractTool {
     public String extract_docx_tables(
             @ToolParam(description = "DOCX 文件的绝对路径或相对路径") String filePath,
             @Nullable ToolContext ctx) {
+        long t = System.currentTimeMillis();
         Path path;
         try {
             path = WorkspacePathGuard.validatePath(filePath, ctx);
@@ -359,19 +353,26 @@ public class DocumentExtractTool {
            /*  JSONArray tables = parseHtmlTables(htmlFromDisk);
             JSONArray warnings = new JSONArray();
             warnings.addAll(converted.getWarnings());
-
+            */
+            String mimeType = detectMimeType(path);
+            String capped = htmlFromDisk;
+            boolean trunc = false;
+            if (capped.length() > MAX_OUTPUT_LENGTH) {
+                capped = capped.substring(0, MAX_OUTPUT_LENGTH)
+                    + "\n\n... [内容已截断，总长度: " + htmlFromDisk.length() + " 字符]";
+                trunc = true;
+            }
+            
             JSONObject result = new JSONObject();
+            result.set("mimeType", mimeType);
+            result.set("text", capped);
+            result.set("method", "mammoth+jsoup");
+            result.set("pages", estimatePages(htmlFromDisk));
             result.set("filePath", filePath);
             result.set("success", true);
-            result.set("method", "mammoth+jsoup");
-            result.set("tableCount", tables.size());
-            result.set("warnings", warnings);
-            result.set("tables", tables);
-            result.set("elapsedMs", System.currentTimeMillis() - start);
-            log.info("[DocxTables] {} 解析出 {} 张表，耗时 {}ms", filePath, tables.size(),
-                    System.currentTimeMillis() - start); */
+            result.set("truncated", trunc);
             log.info("[DocxTables] {} 解析成功，耗时 {}ms", filePath, System.currentTimeMillis() - start);
-            return htmlFromDisk;
+            return JSONUtil.toJsonPrettyStr(result);
         } catch (Exception e) {
             log.error("[DocxTables] 提取失败: {}", e.getMessage(), e);
             return errorResult(filePath, "Mammoth 表格提取失败: " + e.getMessage(), new ArrayList<>());

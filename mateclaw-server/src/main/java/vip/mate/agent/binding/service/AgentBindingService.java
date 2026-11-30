@@ -786,6 +786,7 @@ public class AgentBindingService implements AgentBindingResolver {
             "extract_document_text",
             "extract_pdf_text",
             "extract_docx_text",
+            "extract_docx_tables",
             "readMateClawDoc",
             // Wiki knowledge-base tools. These are agent-wide capabilities
             // tied to whichever knowledge base is attached to the agent, and
