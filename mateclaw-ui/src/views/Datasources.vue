@@ -268,8 +268,13 @@
                   <span class="schema-table-name">{{ table.name }}</span>
                   <span class="schema-table-comment">{{ table.comment }}</span>
                 </div>
-                <!-- 修改人:祝奔；时间：2026-11-19T08:15:31.042Z；修改原因/内容：列表项仅保留使用状态展示，避免开关与选中操作相互误触；代码来源：AI生成 -->
-                <span class="schema-used-dot" :class="{ used: table.enabled }"></span>
+                <!-- 修改人:祝奔；时间：2026-12-01T01:42:02.879Z；修改原因/内容：左侧表列表增加启用开关，点击直接切换表启用状态，@click.stop 避免触发选中表格；代码来源：AI生成 -->
+                <label class="schema-used-toggle" @click.stop>
+                  <span class="toggle-switch">
+                    <input type="checkbox" v-model="table.enabled" />
+                    <span class="toggle-slider"></span>
+                  </span>
+                </label>
               </div>
               <div v-if="!schemaLoading && filteredSchemaTables.length === 0" class="schema-empty">
                 {{ t('datasources.schema.noTables') }}
@@ -287,9 +292,8 @@
                     <!-- 修改人:祝奔；时间：2026-11-19T08:49:01.621Z；修改原因/内容：展示接口返回的来源库与表类型；代码来源：AI生成 -->
                     <div class="schema-table-meta" v-if="selectedTable.schema">{{ t('datasources.schema.sourceSchema') }}: {{ selectedTable.schema }} · {{ selectedTable.type }}</div>
                   </div>
-                  <!-- 修改人:祝奔；时间：2026-11-19T08:15:31.042Z；修改原因/内容：将表使用开关独立到右侧详情区，与列表选中操作分离；代码来源：AI生成 -->
+                  <!-- 修改人:祝奔；时间：2026-12-01T01:35:30.899Z；修改原因/内容：表【是否使用】去掉"已使用/未使用"文字，仅保留滑块开关，状态由开关直观表达；代码来源：AI生成 -->
                   <label class="schema-use-toggle">
-                    <span class="schema-use-text">{{ selectedTable.enabled ? t('datasources.schema.tableUsed') : t('datasources.schema.tableUnused') }}</span>
                     <span class="toggle-switch">
                       <input type="checkbox" v-model="selectedTable.enabled" />
                       <span class="toggle-slider"></span>
@@ -313,7 +317,11 @@
                         <th>{{ t('datasources.schema.colType') }}</th>
                         <th>{{ t('datasources.schema.colComment') }}</th>
                         <th>{{ t('datasources.schema.colCustomComment') }}</th>
-                        <th>{{ t('datasources.schema.colUse') }}</th>
+                        <!-- 修改人:祝奔；时间：2026-12-01T01:13:26.322Z；修改原因/内容：在【是否使用】列头增加一键全选/全不选复选框，方便批量维护表字段；代码来源：AI生成 -->
+                        <th class="col-use">
+                          <input type="checkbox" :checked="allColumnsSelected" :title="t('datasources.schema.selectAllColumns')" @change="toggleAllColumns" />
+                          {{ t('datasources.schema.colUse') }}
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -325,8 +333,14 @@
                         <td>
                           <input v-model="col.customComment" class="form-input col-input" :placeholder="t('datasources.schema.customCommentPlaceholder')" />
                         </td>
+                        <!-- 修改人:祝奔；时间：2026-12-01T01:35:30.899Z；修改原因/内容：字段【是否使用】去掉"已使用/未使用"文字，仅保留与表一致的滑块开关；代码来源：AI生成 -->
                         <td class="col-use">
-                          <input type="checkbox" v-model="col.enabled" />
+                          <label class="schema-use-toggle">
+                            <span class="toggle-switch">
+                              <input type="checkbox" v-model="col.enabled" />
+                              <span class="toggle-slider"></span>
+                            </span>
+                          </label>
                         </td>
                       </tr>
                     </tbody>
@@ -458,6 +472,18 @@ const filteredSchemaTables = computed(() => {
 
 const selectedTable = computed(() =>
   schemaTables.value.find(t => t.name === selectedTableName.value) || null)
+
+// 修改人:祝奔；时间：2026-12-01T01:13:26.322Z；修改原因/内容：新增字段【是否使用】一键全选状态与切换方法，空表或字段为空时勾选状态为 false；代码来源：AI生成
+const allColumnsSelected = computed(() => {
+  const cols = selectedTable.value?.columns || []
+  return cols.length > 0 && cols.every(c => c.enabled)
+})
+
+function toggleAllColumns(e: Event) {
+  const checked = (e.target as HTMLInputElement).checked
+  const cols = selectedTable.value?.columns || []
+  cols.forEach(c => { c.enabled = checked })
+}
 
 const PORT_MAP: Record<string, number> = {
   mysql: 3306, mariadb: 3306, postgresql: 5432, clickhouse: 8123, oracle: 1521,
@@ -708,7 +734,7 @@ async function selectSchemaTable(table: DbTable) {
   }
 }
 
-// 修改人:祝奔；时间：2026-11-19T09:18:14.021Z；修改原因/内容：保存时仅提交启用的表与字段全量配置；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-01T01:13:26.322Z；修改原因/内容：保存表字段配置后保留弹框打开，便于连续维护无需重新打开；代码来源：AI生成
 async function saveSchema() {
   if (!schemaDs.value) return
   const request = {
@@ -734,7 +760,8 @@ async function saveSchema() {
   try {
     await datasourceApi.saveSchema(request)
     mcToast.success(t('datasources.schema.saved'))
-    closeSchemaModal()
+    // 修改人:祝奔；时间：2026-12-01T01:13:26.322Z；修改原因/内容：保存后不关闭表字段维护弹框，方便继续维护其它表字段；代码来源：AI生成
+    // 不调用 closeSchemaModal()，保留当前表选中状态与滚动位置
   } catch (e: any) {
     mcToast.error(e?.message || t('datasources.schema.saveFailed'))
   }
@@ -905,19 +932,18 @@ async function saveSchema() {
 .schema-table-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .schema-table-name { font-size: 13px; font-weight: 600; color: var(--mc-text-primary); }
 .schema-table-comment { font-size: 11px; color: var(--mc-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 修改人:祝奔；时间：2026-11-19T08:15:31.042Z；修改原因/内容：新增表使用状态圆点样式并移除原列表复选框样式；代码来源：AI生成 */
-.schema-used-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--mc-border); }
-.schema-used-dot.used { background: #34d399; box-shadow: 0 0 4px rgba(52,211,153,.45); }
+/* 修改人:祝奔；时间：2026-12-01T01:42:02.879Z；修改原因/内容：表使用状态圆点改为可点击的滑块开关，样式与表详情/字段开关一致；代码来源：AI生成 */
+.schema-used-toggle { display: inline-flex; align-items: center; flex-shrink: 0; cursor: pointer; }
 .col-use input { accent-color: var(--mc-primary); cursor: pointer; }
+/* 修改人:祝奔；时间：2026-12-01T01:34:08.407Z；修改原因/内容：移除按钮样式开关，统一复用表原有的文字+滑块开关 .schema-use-toggle / .toggle-switch；代码来源：AI生成 */
 .schema-empty { padding: 24px 0; text-align: center; font-size: 13px; color: var(--mc-text-tertiary); }
 /* 修改人:祝奔；时间：2026-11-19T08:34:53.175Z；修改原因/内容：新增表集合加载中样式；代码来源：AI生成 */
 .schema-loading { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 24px 0; font-size: 13px; color: var(--mc-text-tertiary); }
 .schema-right { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .schema-right-top { display: flex; flex-direction: column; gap: 6px; padding: 16px 20px; border-bottom: 1px solid var(--mc-border-light); }
-/* 修改人:祝奔；时间：2026-11-19T08:15:31.042Z；修改原因/内容：新增右侧表详情区的使用开关布局样式；代码来源：AI生成 */
+/* 修改人:祝奔；时间：2026-12-01T01:35:30.899Z；修改原因/内容：移除已不再使用的文字样式，仅保留开关布局；代码来源：AI生成 */
 .schema-table-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
-.schema-use-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
-.schema-use-text { font-size: 12px; color: var(--mc-text-secondary); }
+.schema-use-toggle { display: inline-flex; align-items: center; cursor: pointer; user-select: none; }
 .schema-section-label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--mc-text-tertiary); }
 .schema-table-title { font-size: 16px; font-weight: 700; color: var(--mc-text-primary); margin-bottom: 4px; }
 /* 修改人:祝奔；时间：2026-11-19T08:49:01.621Z；修改原因/内容：新增来源库信息样式；代码来源：AI生成 */

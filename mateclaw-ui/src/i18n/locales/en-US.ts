@@ -2680,6 +2680,8 @@ export default {
       colComment: 'Description',
       colCustomComment: 'Custom Description',
       colUse: 'Use',
+      // 修改人:祝奔；时间：2026-12-01T01:13:26.322Z；修改原因/内容：新增字段一键全选复选框的悬停提示文案；代码来源：AI生成
+      selectAllColumns: 'Select / deselect all columns of this table',
       customCommentPlaceholder: 'Enter custom description',
       selectTableHint: 'Select a table from the left',
       noTables: 'No matching tables',

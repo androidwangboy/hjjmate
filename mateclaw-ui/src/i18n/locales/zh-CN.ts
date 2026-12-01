@@ -2523,6 +2523,8 @@ export default {
       colComment: '字段描述',
       colCustomComment: '自定义描述',
       colUse: '是否使用',
+      // 修改人:祝奔；时间：2026-12-01T01:13:26.322Z；修改原因/内容：新增字段一键全选复选框的悬停提示文案；代码来源：AI生成
+      selectAllColumns: '一键全选 / 取消全选当前表字段',
       customCommentPlaceholder: '请输入自定义描述',
       selectTableHint: '请从左侧选择一个数据表',
       noTables: '没有匹配的数据表',
