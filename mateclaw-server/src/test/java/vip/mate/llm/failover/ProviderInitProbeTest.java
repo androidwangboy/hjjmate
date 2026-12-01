@@ -214,6 +214,52 @@ class ProviderInitProbeTest {
                 "a successful reprobe must rehabilitate a previously removed provider");
     }
 
+    // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：新增回归测试，验证重新探测成功后清除 ProviderHealthTracker 冷却状态；代码来源：AI生成
+    @Test
+    @DisplayName("probeOne(healthy) clears cooldown left by consecutive failures")
+    void probeOneSuccessClearsCooldown() {
+        ProviderHealthProperties props = new ProviderHealthProperties();
+        ProviderHealthTracker tracker = new ProviderHealthTracker(props);
+        // Drive "openai" into cooldown (default threshold = 3 consecutive failures).
+        tracker.recordFailure("openai");
+        tracker.recordFailure("openai");
+        tracker.recordFailure("openai");
+        assertTrue(tracker.isInCooldown("openai"));
+
+        when(mapper.selectById("openai")).thenReturn(provider("openai", ModelProtocol.OPENAI_COMPATIBLE));
+        when(providerService.isProviderConfigured("openai")).thenReturn(true);
+
+        // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：使用注入 healthTracker 的构造函数验证冷却清除；代码来源：AI生成
+        ProviderInitProbe probe = new ProviderInitProbe(mapper, providerService, pool, List.of(
+                stub(ModelProtocol.OPENAI_COMPATIBLE, p -> ProbeResult.ok(5))), tracker);
+        ProbeResult r = probe.probeOne("openai");
+
+        assertTrue(r.success());
+        assertTrue(pool.contains("openai"));
+        assertFalse(tracker.isInCooldown("openai"),
+                "successful reprobe must clear cooldown so the chat path stops skipping the provider");
+    }
+
+    // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：新增回归测试，验证批量重新探测成功后清除冷却状态；代码来源：AI生成
+    @Test
+    @DisplayName("probeAllConfigured(success) clears cooldown for probed providers")
+    void probeAllSuccessClearsCooldown() {
+        ProviderHealthTracker tracker = new ProviderHealthTracker(new ProviderHealthProperties());
+        tracker.recordFailure("openai");
+        tracker.recordFailure("openai");
+        tracker.recordFailure("openai");
+        assertTrue(tracker.isInCooldown("openai"));
+
+        configure(List.of(provider("openai", ModelProtocol.OPENAI_COMPATIBLE)), id -> true);
+        ProviderInitProbe probe = new ProviderInitProbe(mapper, providerService, pool, List.of(
+                stub(ModelProtocol.OPENAI_COMPATIBLE, p -> ProbeResult.ok(10))), tracker);
+        probe.probeAllConfigured();
+
+        assertTrue(pool.contains("openai"));
+        assertFalse(tracker.isInCooldown("openai"),
+                "a successful batch probe must clear cooldown to keep liveness LIVE");
+    }
+
     @Test
     @DisplayName("Duplicate strategy for same protocol fails-fast at construction")
     void duplicateStrategyRejected() {

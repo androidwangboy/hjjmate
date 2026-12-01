@@ -1,6 +1,7 @@
 package vip.mate.llm.failover;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
@@ -51,6 +52,8 @@ public class ProviderInitProbe {
     private final ModelProviderService providerService;
     private final AvailableProviderPool pool;
     private final Map<ModelProtocol, ProviderProbeStrategy> strategies;
+    // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：重新探测成功后同步清除健康追踪器的冷却状态，修复"检测通过但仍显示冷却中"；代码来源：AI生成
+    private final ProviderHealthTracker healthTracker;
 
     /**
      * RFC-073: providers we've made a probe decision for (success / fail /
@@ -60,13 +63,25 @@ public class ProviderInitProbe {
      */
     private final Set<String> probedProviderIds = ConcurrentHashMap.newKeySet();
 
+    // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：保留原 4 参数构造函数供单元测试使用，委托至新构造函数；代码来源：AI生成
     public ProviderInitProbe(ModelProviderMapper providerMapper,
                              ModelProviderService providerService,
                              AvailableProviderPool pool,
                              List<ProviderProbeStrategy> probeStrategies) {
+        this(providerMapper, providerService, pool, probeStrategies, null);
+    }
+
+    // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：新增注入 ProviderHealthTracker 的构造函数，供 Spring 容器使用；代码来源：AI生成
+    @Autowired
+    public ProviderInitProbe(ModelProviderMapper providerMapper,
+                             ModelProviderService providerService,
+                             AvailableProviderPool pool,
+                             List<ProviderProbeStrategy> probeStrategies,
+                             ProviderHealthTracker healthTracker) {
         this.providerMapper = providerMapper;
         this.providerService = providerService;
         this.pool = pool;
+        this.healthTracker = healthTracker;
         Map<ModelProtocol, ProviderProbeStrategy> map = new EnumMap<>(ModelProtocol.class);
         for (ProviderProbeStrategy s : probeStrategies) {
             ProviderProbeStrategy prev = map.put(s.supportedProtocol(), s);
@@ -132,6 +147,8 @@ public class ProviderInitProbe {
                     log.debug("[ProviderInitProbe] no probe strategy for {} (protocol={}), defaulting to in-pool",
                             provider.getProviderId(), provider.getChatModel());
                     pool.add(provider.getProviderId());
+                    // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：fail-open 入池时同步清除冷却，保持池状态与冷却状态一致；代码来源：AI生成
+                    if (healthTracker != null) healthTracker.recordSuccess(provider.getProviderId());
                     probedProviderIds.add(provider.getProviderId());
                     continue;
                 }
@@ -158,11 +175,15 @@ public class ProviderInitProbe {
                     // Fail-open: didn't finish within the batch budget; assume usable so chat
                     // isn't gated on a slow probe. First real request will validate.
                     pool.add(id);
+                    // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：探测超时 fail-open 入池时同步清除冷却，保持池状态与冷却状态一致；代码来源：AI生成
+                    if (healthTracker != null) healthTracker.recordSuccess(id);
                     deferred++;
                     log.warn("[ProviderInitProbe] provider={} probe deferred (still running at {}ms cap) — fail-open into pool",
                             id, BATCH_TIMEOUT_MS);
                 } else if (result.success()) {
                     pool.add(id);
+                    // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：探测成功后清除冷却状态，避免"重新加入可用池但仍显示冷却中"导致聊天链路继续跳过该 provider；代码来源：AI生成
+                    if (healthTracker != null) healthTracker.recordSuccess(id);
                     passed++;
                     log.info("[ProviderInitProbe] provider={} OK ({} ms)", id, result.latencyMs());
                 } else {
@@ -205,12 +226,16 @@ public class ProviderInitProbe {
         if (strategy == null) {
             // No strategy for this protocol — fail-open: assume usable.
             pool.add(providerId);
+            // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：fail-open 也按成功入池处理，同步清除冷却，避免提示检测通过但 UI 仍显示冷却中；代码来源：AI生成
+            if (healthTracker != null) healthTracker.recordSuccess(providerId);
             probedProviderIds.add(providerId);
             return ProbeResult.ok(0);
         }
         ProbeResult result = strategy.probe(provider);
         if (result.success()) {
             pool.add(providerId);
+            // 修改人:祝奔；时间：2026-11-30T10:21:56.937Z；修改原因/内容：手动重新探测成功后清除冷却状态，使 UI 徽标与聊天链路立即恢复 LIVE；代码来源：AI生成
+            if (healthTracker != null) healthTracker.recordSuccess(providerId);
         } else {
             pool.remove(providerId, AvailableProviderPool.RemovalSource.INIT_PROBE,
                     "reprobe failed: " + result.errorMessage());
