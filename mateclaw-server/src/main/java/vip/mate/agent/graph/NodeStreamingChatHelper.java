@@ -357,7 +357,7 @@ public class NodeStreamingChatHelper {
      * normal long-form reasoning, low enough to bound a runaway loop in under
      * ~30 seconds of wall clock.
      */
-    private static final int THINKING_ONLY_HARD_CAP_CHARS = 32768;
+    private static final int THINKING_ONLY_HARD_CAP_CHARS = 65536;
 
     /**
      * Narrow content-repetition guard — fires when the buffer ends with
