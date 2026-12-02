@@ -137,7 +137,7 @@ public class ReasoningNode implements NodeAction {
      * content is history and re-call (or read_file on the spill path) is
      * cheaper than carrying every previous body forward across iterations.
      */
-    private static final int KEEP_RECENT_TOOL_RESPONSES = 1;
+    private static final int KEEP_RECENT_TOOL_RESPONSES = 5;
 
     private static final int LONG_FORM_MIN_REQUEST_CHARS = 3_000;
     private static final Pattern ARABIC_CHAR_COUNT_PATTERN = Pattern.compile(
@@ -321,14 +321,16 @@ public class ReasoningNode implements NodeAction {
 
     private static boolean shouldContinueLongForm(String userMessage, String longFormDraft,
                                                   String currentContent, int iteration, int maxIterations) {
-        OptionalInt requested = requestedLongFormChars(userMessage);
+        // 禁止超长续写，以模型返回为准 祝奔 2026-12-02 11:54
+        /* OptionalInt requested = requestedLongFormChars(userMessage);
         if (requested.isEmpty()) {
             return false;
         }
         if (maxIterations > 0 && iteration + 1 >= maxIterations) {
             return false;
         }
-        return appendLongFormChunk(longFormDraft, currentContent).length() < requested.getAsInt();
+        return appendLongFormChunk(longFormDraft, currentContent).length() < requested.getAsInt(); */
+        return false;
     }
 
     private static UserMessage longFormContinuationPrompt(String userMessage, String longFormDraft,
