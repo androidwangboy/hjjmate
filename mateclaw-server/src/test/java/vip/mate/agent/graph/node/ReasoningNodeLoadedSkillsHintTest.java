@@ -2,8 +2,14 @@ package vip.mate.agent.graph.node;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import vip.mate.agent.context.LoadedSkillHistoryResolver;
 
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -149,5 +155,62 @@ class ReasoningNodeLoadedSkillsHintTest {
                 "hint must not duplicate the Constraints column; hint was: " + hint);
         assertFalse(hint.contains("allowed tools"),
                 "hint must not duplicate the allowed-tools block; hint was: " + hint);
+    }
+
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——覆盖可见历史反推：正文可见/被清理/显式驱逐/skill_name 别名；代码来源：AI生成
+    @Test
+    @DisplayName("resolver: full load_skill response in visible history counts as loaded")
+    void resolverSeesFullSkillBody() {
+        List<Message> messages = List.of(
+                AssistantMessage.builder().content("loading")
+                        .toolCalls(List.of(toolCall("call-1", "load_skill", "{\"skillName\":\"pdf\"}"))).build(),
+                toolResponse("call-1", "full SKILL.md body"));
+
+        assertTrue(LoadedSkillHistoryResolver.resolveVisible(messages, Set.of("pdf")).contains("pdf"));
+    }
+
+    @Test
+    @DisplayName("resolver: cleared load_skill body is not treated as loaded")
+    void resolverRejectsClearedSkillBody() {
+        List<Message> messages = List.of(
+                AssistantMessage.builder().content("loading")
+                        .toolCalls(List.of(toolCall("call-1", "load_skill", "{\"skillName\":\"pdf\"}"))).build(),
+                toolResponse("call-1", "[Old tool output cleared — 'load_skill' result can be called again]"));
+
+        assertTrue(LoadedSkillHistoryResolver.resolveVisible(messages, Set.of("pdf")).isEmpty());
+    }
+
+    @Test
+    @DisplayName("resolver: explicit eviction marker overrides stale visible response")
+    void resolverHonorsEvictionMarker() {
+        List<Message> messages = List.of(
+                AssistantMessage.builder().content("loading")
+                        .toolCalls(List.of(toolCall("call-1", "load_skill", "{\"skill_name\":\"pdf\"}"))).build(),
+                toolResponse("call-1", "full SKILL.md body"),
+                new SystemMessage(LoadedSkillHistoryResolver.EVICTED_MARKER_PREFIX
+                        + "SKILL.md bodies evicted from visible context: `pdf`. Re-load via load_skill."));
+
+        assertTrue(LoadedSkillHistoryResolver.resolveVisible(messages, Set.of("pdf")).isEmpty());
+    }
+
+    @Test
+    @DisplayName("resolver: skill_name alias is accepted")
+    void resolverAcceptsSnakeCaseSkillName() {
+        List<Message> messages = List.of(
+                AssistantMessage.builder().content("loading")
+                        .toolCalls(List.of(toolCall("call-2", "load_skill", "{\"skill_name\":\"docx\"}"))).build(),
+                toolResponse("call-2", "full SKILL.md body"));
+
+        assertTrue(LoadedSkillHistoryResolver.resolveVisible(messages, Set.of("docx")).contains("docx"));
+    }
+
+    private static AssistantMessage.ToolCall toolCall(String id, String name, String args) {
+        return new AssistantMessage.ToolCall(id, "function", name, args);
+    }
+
+    private static ToolResponseMessage toolResponse(String id, String body) {
+        return ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse(id, "load_skill", body)))
+                .build();
     }
 }

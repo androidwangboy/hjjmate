@@ -189,7 +189,9 @@ public class ActionNode implements NodeAction {
 
         // Pin skills the model loaded this run so the next reasoning turn's
         // catalog ranks them first.
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——写入 loadedSkills 前按 tool response 过滤，只记录成功的 load_skill，避免失败或被拒调用污染状态；代码来源：AI生成
         Set<String> requestedSkills = extractLoadedSkillNames(toolCalls);
+        requestedSkills = retainSuccessfulLoads(toolCalls, requestedSkills, result.responses());
         if (!requestedSkills.isEmpty()) {
             Set<String> merged = new LinkedHashSet<>(accessor.loadedSkills());
             if (merged.addAll(requestedSkills)) {
@@ -422,6 +424,62 @@ public class ActionNode implements NodeAction {
             }
         }
         return names;
+    }
+
+    /**
+     * 仅保留“真实执行成功”的 load_skill 名字：按 toolCallId 精确关联调用与响应，
+     * 排除 guard 拦截、工具失败、skill 不存在/未授权等响应。
+     * 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——按 toolCallId 匹配响应并排除失败结果，避免失败/被拒调用写入 loadedSkills 造成假状态；代码来源：AI生成
+     */
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——开放给 plan 路径复用同一成功判定，避免两条执行路径口径不一致；代码来源：AI生成
+    public static Set<String> retainSuccessfulLoads(List<AssistantMessage.ToolCall> toolCalls,
+                                                    Set<String> requestedSkills,
+                                                    List<ToolResponseMessage.ToolResponse> responses) {
+        if (requestedSkills == null || requestedSkills.isEmpty()) {
+            return Set.of();
+        }
+        if (toolCalls == null || responses == null || responses.isEmpty()) {
+            return Set.of();
+        }
+        // callId -> skillName（仅本批 load_skill 调用）
+        Map<String, String> callToSkill = new LinkedHashMap<>();
+        for (AssistantMessage.ToolCall tc : toolCalls) {
+            if (tc == null || !LOAD_SKILL_TOOL.equals(tc.name())) {
+                continue;
+            }
+            String name = parseStringArg(tc.arguments(), "skillName", "skill_name", "name");
+            if (name != null && !name.isBlank() && requestedSkills.contains(name.trim())) {
+                callToSkill.put(tc.id(), name.trim());
+            }
+        }
+        if (callToSkill.isEmpty()) {
+            return Set.of();
+        }
+
+        Set<String> successful = new LinkedHashSet<>();
+        for (ToolResponseMessage.ToolResponse response : responses) {
+            if (response == null) {
+                continue;
+            }
+            String skill = callToSkill.get(response.id());
+            if (skill == null) {
+                continue;
+            }
+            String data = response.responseData();
+            String lower = data == null ? "" : data.toLowerCase(java.util.Locale.ROOT);
+            // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——补齐 not available/重复加载合成响应的排除，防止假成功污染 loadedSkills；代码来源：AI生成
+            if (data == null || data.isBlank()
+                    || vip.mate.agent.graph.guard.ToolLoopGuard.isFailure(data)
+                    || lower.contains("not found")
+                    || lower.contains("not allowed")
+                    || lower.contains("not enabled")
+                    || lower.contains("not available for this agent")
+                    || lower.contains("was already loaded earlier in this run")) {
+                continue;
+            }
+            successful.add(skill);
+        }
+        return Collections.unmodifiableSet(successful);
     }
 
     private static String parseStringArg(String argumentsJson, String... keys) {

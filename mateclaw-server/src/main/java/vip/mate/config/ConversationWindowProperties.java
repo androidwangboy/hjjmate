@@ -72,4 +72,19 @@ public class ConversationWindowProperties {
      * original goal existed without blowing prompt-cache or summary budget.
      */
     private int firstUserAnchorMaxTokens = 400;
+
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——skill 正文 pin 预算，避免单个大 SKILL.md 无限占用可见历史；代码来源：AI生成
+    /**
+     * Maximum number of load_skill tool responses pinned verbatim across the
+     * visible history. Newest responses win; older ones are spilled to disk
+     * with a recoverable path and re-loadable placeholder.
+     */
+    private int skillPinMaxCount = 3;
+
+    /**
+     * Total character budget for pinned SKILL.md bodies. A single response
+     * larger than this budget is never pinned inline — it is spilled to disk
+     * instead, so a 50KB+ skill cannot defeat compaction by itself.
+     */
+    private int skillPinMaxChars = 24_000;
 }

@@ -115,7 +115,8 @@ public class LoopMessageBudgeter {
                     BudgetTrace.untouched(0, 0, cfg.reservedPrefixTokens(), 0));
         }
         int originalCount = messages.size();
-        int historyTokens = TokenEstimator.estimateTokens(messages);
+        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：循环预算统一按 provider 可见 token 统计，工具响应正文不再被漏算；代码来源：AI生成
+        int historyTokens = TokenEstimator.estimatePromptTokens(messages);
         int headEnd = findHeadEnd(messages);
 
         // Budget against the full prompt (history + prefix), so the trigger
@@ -221,7 +222,7 @@ public class LoopMessageBudgeter {
         int orphans = ToolPairSanitizer.removeOrphans(trimmed);
 
         int finalCount = trimmed.size();
-        int finalTokens = TokenEstimator.estimateTokens(trimmed);
+        int finalTokens = TokenEstimator.estimatePromptTokens(trimmed);
         int droppedMiddle = originalCount - finalCount;
 
         // Touch the unused locals so the compiler doesn't warn — they're
@@ -274,8 +275,9 @@ public class LoopMessageBudgeter {
             return n;
         }
         int acc = 0;
+        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：尾部切片按 provider 可见 token 累加，避免大工具响应被视为零成本；代码来源：AI生成
         for (int i = n - 1; i >= headEnd; i--) {
-            int t = TokenEstimator.estimateTokens(messages.get(i));
+            int t = TokenEstimator.estimatePromptTokens(messages.get(i));
             if (acc + t > keepTokens && i < n - 1) {
                 return i + 1;
             }

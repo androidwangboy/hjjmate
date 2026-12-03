@@ -20,9 +20,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StepExecutionSkillCatalogTest {
 
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——plan 路径只传可见正文对应的 skill，state-only pin 不再进入 catalog；代码来源：AI生成
     @Test
     @SuppressWarnings("unchecked")
-    void stepMessagesRenderSkillCatalogWithSkillsLoadedThisRun() throws Exception {
+    void stepMessagesDoNotPinStateOnlySkillsIntoCatalog() throws Exception {
         AtomicReference<Set<String>> seenLoaded = new AtomicReference<>();
         StepExecutionNode node = new StepExecutionNode(
                 null, null, null, null, null, null, null, null,
@@ -47,7 +48,8 @@ class StepExecutionSkillCatalogTest {
                 "qwen",
                 "dashscope");
 
-        assertEquals(Set.of("docx"), seenLoaded.get());
+        assertEquals(Set.of(), seenLoaded.get(),
+                "plan history is a textual workingContext; state-only load_skill pins are not visible skill bodies");
         assertTrue(messages.stream().anyMatch(m -> m.getText().contains("## Skills")));
     }
 

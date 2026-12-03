@@ -471,10 +471,13 @@ public class ToolExecutionExecutor {
     }
 
     /**
-     * Preferred graph overload. {@code loadedSkills} is the conversation/run
-     * state captured before this batch, allowing the shared executor to reject
-     * both cross-iteration and same-batch duplicate {@code load_skill} calls
-     * before parallel execution starts.
+     * Preferred graph overload. {@code loadedSkills} is retained for signature
+     * compatibility but is no longer used to pre-seed the duplicate-load guard:
+     * a skill name in graph state only proves a call happened, not that its
+     * SKILL.md body is still visible after compaction. De-duplication is now
+     * scoped to this batch only, so a later iteration can re-load a body that
+     * was evicted from the provider-visible history.
+     * // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段一止血——移除 loadedSkills 对同批去重集合的预填充，允许压缩后重载 skill 正文；代码来源：AI生成
      */
     public ToolExecutionResult execute(List<AssistantMessage.ToolCall> toolCalls,
                                         String conversationId, String agentId,
@@ -534,15 +537,14 @@ public class ToolExecutionExecutor {
         // ═══ Phase 1: 顺序 Guard + 分段 ═══
         List<PreparedToolCall> preparedCalls = new ArrayList<>();
         ApprovalBarrier barrier = null;
+        // Batch-scoped only. Cross-iteration de-duplication used to come from
+        // graph state (loadedSkills) but that state survives compaction while
+        // the skill body does not — a re-load after eviction was answered with
+        // a synthetic "already loaded" message and the model had no recovery
+        // path. Seed from an empty set so only identical calls *in this batch*
+        // are collapsed; later iterations execute the real load_skill again.
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段一止血——同批内去重改为空集合起步，跨轮允许重新加载；代码来源：AI生成
         Set<String> seenSkillLoads = new LinkedHashSet<>();
-        if (loadedSkills != null) {
-            loadedSkills.stream()
-                    .filter(Objects::nonNull)
-                    .map(String::trim)
-                    .filter(name -> !name.isEmpty())
-                    .map(name -> name.toLowerCase(Locale.ROOT))
-                    .forEach(seenSkillLoads::add);
-        }
 
         for (int i = 0; i < effectiveCalls.size(); i++) {
             AssistantMessage.ToolCall toolCall = effectiveCalls.get(i);
@@ -735,8 +737,12 @@ public class ToolExecutionExecutor {
             return null;
         }
         try {
+            // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段一止血——补齐 skill_name 别名，与 ActionNode.extractLoadedSkillNames 口径一致；代码来源：AI生成
             var node = OBJECT_MAPPER.readTree(arguments);
             var value = node.get("skillName");
+            if (value == null || value.isNull() || value.asText().isBlank()) {
+                value = node.get("skill_name");
+            }
             if (value == null || value.isNull() || value.asText().isBlank()) {
                 value = node.get("name");
             }

@@ -177,6 +177,45 @@ public class ToolResultStorage {
         return buildPreview(result, toolName, file);
     }
 
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——为超出 skill pin 预算的 SKILL.md 提供强制 spill 入口，绕过 retrieval excluded 列表但保留完整磁盘副本；代码来源：AI生成
+    /**
+     * Skill-specific spill used when a {@code load_skill} body falls outside
+     * the bounded inline pin. Unlike {@link #persistIfOversized}, this method
+     * deliberately ignores the retrieval exclusion list: the full body is
+     * still recoverable from the returned path, and keeping an oversized
+     * SKILL.md inline would trigger repeated PTL compaction.
+     *
+     * <p>Returns the original body when spill is disabled, the body is small,
+     * or the disk write fails — the caller can then choose a non-lossy
+     * fallback rather than silently dropping the content.
+     */
+    public String persistSkillIfNeeded(String result, String toolName, String toolUseId,
+                                       String conversationId, String workspaceBasePath) {
+        if (!props.isEnabled() || result == null
+                || result.startsWith(SPILL_MARKER_PREFIX)) {
+            return result;
+        }
+        if (result.length() <= props.getPerResultThresholdChars()) {
+            return result;
+        }
+        Path file = spillFor(conversationId, toolUseId, workspaceBasePath);
+        if (file == null) {
+            return result;
+        }
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, result, StandardCharsets.UTF_8);
+        } catch (IOException ioe) {
+            log.warn("[ToolResultStorage] skill spill failed for convId={} ({}); keeping original",
+                    conversationId, ioe.getMessage());
+            return result;
+        }
+        long count = spillCount.incrementAndGet();
+        log.info("[ToolResultStorage] skill spill #{}: tool={} chars={} convId={}",
+                count, toolName, result.length(), conversationId);
+        return buildPreview(result, toolName, file);
+    }
+
     /**
      * Layer 3. Walk the responses; if their aggregate length exceeds the turn
      * budget, spill the largest remaining non-spilled result and recompute.

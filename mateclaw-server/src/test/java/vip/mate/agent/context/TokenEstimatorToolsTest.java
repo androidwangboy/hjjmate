@@ -2,6 +2,9 @@ package vip.mate.agent.context;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 
@@ -85,5 +88,47 @@ class TokenEstimatorToolsTest {
         // good tool still contributes; bad one contributes 0
         assertTrue(tokens > 0,
                 "Broken callback should be skipped, good one should still count, got " + tokens);
+    }
+
+    // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：补充 provider 可见估算单测，验证工具响应正文与工具调用参数被统计且旧估算保持原语义；代码来源：AI生成
+    @Test
+    @DisplayName("provider-visible estimate includes ToolResponseMessage.responseData")
+    void toolResponseDataCounted() {
+        Message big = ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse(
+                        "call-1", "load_skill", "A".repeat(2000))))
+                .build();
+        Message small = ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse(
+                        "call-1", "load_skill", "[trimmed]")))
+                .build();
+
+        int bigTokens = TokenEstimator.estimatePromptTokens(List.of(big));
+        int smallTokens = TokenEstimator.estimatePromptTokens(List.of(small));
+
+        assertTrue(bigTokens > smallTokens + 100,
+                "responseData must be visible to prompt accounting: " + bigTokens + " vs " + smallTokens);
+        assertEquals(TokenEstimator.estimateTokens(big), TokenEstimator.estimateTokens(small),
+                "legacy text-only estimator must stay unchanged");
+    }
+
+    @Test
+    @DisplayName("provider-visible estimate includes AssistantMessage tool call arguments")
+    void toolCallArgumentsCounted() {
+        String args = "{\"path\":\"" + "B".repeat(800) + "\"}";
+        AssistantMessage withCall = AssistantMessage.builder()
+                .content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall(
+                        "call-1", "function", "read_file", args)))
+                .build();
+        AssistantMessage plain = AssistantMessage.builder()
+                .content("")
+                .build();
+
+        assertTrue(TokenEstimator.estimatePromptTokens(withCall)
+                        > TokenEstimator.estimatePromptTokens(plain) + 100,
+                "tool call arguments must be visible to prompt accounting");
+        assertEquals(TokenEstimator.estimateTokens(withCall), TokenEstimator.estimateTokens(plain),
+                "legacy text-only estimator must stay unchanged");
     }
 }

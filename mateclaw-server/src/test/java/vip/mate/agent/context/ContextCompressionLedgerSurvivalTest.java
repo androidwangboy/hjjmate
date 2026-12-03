@@ -168,8 +168,13 @@ class ContextCompressionLedgerSurvivalTest {
                 .anyMatch(r -> "load_skill".equals(r.name())
                         && r.responseData() != null
                         && r.responseData().contains("Never run rm -rf"));
-        // The body was destroyed by compression (known A1 gap)
+        // The inline body is gone, but stage 2/3 make the eviction explicit and recoverable.
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——断言压缩边界明确列出被驱逐的 skill 正文；代码来源：AI生成
         assertThat(loadSkillBodySurvived).isFalse();
+        assertThat(compacted.stream()
+                .anyMatch(m -> m.getText() != null
+                        && m.getText().contains(LoadedSkillHistoryResolver.EVICTED_MARKER_PREFIX)
+                        && m.getText().contains("`security`"))).isTrue();
 
         // BUT: the constraints pinned by B2 are in the ledger, which is unaffected
         ProgressLedger ledger = ledgerService.load(convId);

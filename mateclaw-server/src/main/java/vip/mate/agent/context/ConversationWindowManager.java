@@ -22,8 +22,10 @@ import vip.mate.memory.spi.MemoryManager;
 import vip.mate.workspace.conversation.ConversationService;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -52,6 +54,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 @Component
+// 修改人:祝奔；时间：2026-12-03T09:41:38.851Z；修改原因/内容：启动修复——只保留单一构造器供 Spring 注入，可选依赖继续走 setter；代码来源：AI生成
 @RequiredArgsConstructor
 public class ConversationWindowManager {
 
@@ -94,6 +97,11 @@ public class ConversationWindowManager {
      */
     private static final int DEDUP_MIN_CHARS = 500;
 
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——skill 正文只在 pin 预算内免压缩，超出预算改走 spill；代码来源：AI生成
+    private static final String LOAD_SKILL_TOOL = "load_skill";
+    private static final int DEFAULT_SKILL_PIN_MAX_COUNT = 3;
+    private static final int DEFAULT_SKILL_PIN_MAX_CHARS = 24_000;
+
     /**
      * Tool names whose results must never be compacted into a one-line
      * summary.
@@ -105,14 +113,12 @@ public class ConversationWindowManager {
      *
      * <p>{@code load_skill} returns the SKILL.md content at load time —
      * a snapshot of the skill's constraints, flow, and script entrypoints.
-     * The skill author may update SKILL.md between the original load and a
-     * hypothetical re-load, so re-invoking {@code load_skill} does NOT
-     * guarantee recovering the same instructions the agent started with.
-     * Dropping the original also forces the agent to either re-load (token
-     * expensive for 50KB+ skills) or operate without constraints — the
-     * root cause of the "skill constraint forgetting" bug. Pinning the
-     * original ToolResponseMessage keeps the agent's understanding of the
-     * task's rules stable across context-window trims.
+     * Up to {@link ConversationWindowProperties#getSkillPinMaxCount()} /
+     * {@link ConversationWindowProperties#getSkillPinMaxChars()} of that
+     * snapshot is pinned verbatim. Bodies outside the pin budget are spilled
+     * to disk with a recoverable path and a re-load hint instead of being
+     * silently cleared — an unbounded pin let one 50KB+ skill defeat every
+     * compaction phase.
      *
      * <p>Every other tool (read_file, shell, search, memory) can be
      * re-invoked cheaply if the parent decides it needs the data again.
@@ -298,7 +304,8 @@ public class ConversationWindowManager {
 
         int systemTokens = TokenEstimator.estimateTokens(systemPrompt);
         int currentMsgTokens = TokenEstimator.estimateTokens(currentUserMessage) + TokenEstimator.PER_MESSAGE_OVERHEAD;
-        int historyTokens = TokenEstimator.estimateTokens(messages);
+        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：历史 token 广播改用 provider 可见口径，工具响应正文纳入压缩前后统计；代码来源：AI生成
+        int historyTokens = TokenEstimator.estimatePromptTokens(messages);
         int toolsTokens = TokenEstimator.estimateToolsTokens(toolCallbacks);
         int totalTokens = systemTokens + currentMsgTokens + historyTokens + toolsTokens;
 
@@ -315,19 +322,17 @@ public class ConversationWindowManager {
 
         evictExpiredEntries();
 
-        // 可用于历史的 token 预算 = max - system - currentMsg - tools - 安全余量
-        int reservedTokens = systemTokens + currentMsgTokens + toolsTokens + (int) (effectiveMax * 0.05);
-        // 预留 reserve 硬封顶到 effectiveMax 的 50%。
-        // 小上下文模型（Ollama 16K、本地 8K）下，systemTokens + currentMsgTokens 很容易
-        // 接近或超过 effectiveMax，不封顶会让 historyBudget 变负数导致死循环压缩
-        // （压缩目标比压缩前还大 → 压缩后又触发压缩）。
-        int reservedCap = Math.max(1024, effectiveMax / 2);
-        if (reservedTokens > reservedCap) {
-            log.warn("[ConversationWindow] 预留 token {} 超过上下文窗口 50% {}，封顶至 {}",
-                    reservedTokens, effectiveMax, reservedCap);
-            reservedTokens = reservedCap;
+        // 修改人:祝奔；时间：2026-12-03T10:17:37.647Z；修改原因/内容：历史预算改为剩余窗口计算，取消 50% 封顶，避免固定前缀较大时压缩后仍超窗；代码来源：AI生成
+        int safetyReserve = (int) (effectiveMax * 0.05);
+        int fixedTokens = systemTokens + currentMsgTokens + toolsTokens;
+        int historyBudget = computeHistoryBudget(effectiveMax, fixedTokens, safetyReserve);
+        log.info("[ConversationWindow] History budget: window={}, fixed={}, safety={}, historyBudget={}, conv={}",
+                effectiveMax, fixedTokens, safetyReserve, historyBudget, conversationId);
+        if (historyBudget <= 0) {
+            log.warn("[ConversationWindow] Fixed prefix ({}) + safety ({}) leaves no history budget in window {}; "
+                            + "apply tool disclosure or increase model window, conv={}",
+                    fixedTokens, safetyReserve, effectiveMax, conversationId);
         }
-        int historyBudget = effectiveMax - reservedTokens;
 
         // 尾部保护 token 预算：阈值的 20%
         int tailTokenBudget = (int) (triggerThreshold * 0.20);
@@ -337,9 +342,121 @@ public class ConversationWindowManager {
                 workspaceBasePath);
         // Re-broadcast so the occupancy gauge falls immediately after
         // compaction instead of waiting for the next window-fit pass.
+        // 修改人:祝奔；时间：2026-12-03T10:17:37.647Z；修改原因/内容：压缩后增加最终预算钳制并让 willCompact 反映真实溢出；代码来源：AI生成
+        compacted = enforcePostCompactionBudget(compacted, historyBudget, conversationId, workspaceBasePath);
+        int compactedHistoryTokens = TokenEstimator.estimatePromptTokens(compacted);
+        int postTotalTokens = fixedTokens + compactedHistoryTokens;
+        boolean stillOverWindow = postTotalTokens > effectiveMax;
+        if (stillOverWindow) {
+            log.warn("[ConversationWindow] Post-compaction still over window: total={} > window={}, fixed={}, history={}, conv={}",
+                    postTotalTokens, effectiveMax, fixedTokens, compactedHistoryTokens, conversationId);
+        }
         broadcastContextUsage(conversationId, effectiveMax, systemTokens, currentMsgTokens,
-                TokenEstimator.estimateTokens(compacted), toolsTokens, false);
+                              compactedHistoryTokens, toolsTokens, stillOverWindow);
         return compacted;
+    }
+
+    // 修改人:祝奔；时间：2026-12-03T10:17:37.647Z；修改原因/内容：历史预算按窗口剩余量计算并允许为 0，避免固定前缀过大时压缩目标仍不可能达标；代码来源：AI生成
+    int computeHistoryBudget(int effectiveMax, int fixedTokens, int safetyReserve) {
+        if (effectiveMax <= 0) {
+            return 0;
+        }
+        int budget = effectiveMax - fixedTokens - Math.max(0, safetyReserve);
+        return Math.max(0, budget);
+    }
+
+    /**
+     * Last-resort deterministic reduction after the normal compaction pipeline.
+     * Order matters: spill preserves recoverability, hard clear is lossy but
+     * local, head trimming removes whole turns, and text truncation only ever
+     * touches the final plain-text message when a single body is still huge.
+     */
+    // 修改人:祝奔；时间：2026-12-03T10:17:37.647Z；修改原因/内容：压缩后按剩余预算做最终钳制，确保 context_usage 不再虚报可容纳的历史；代码来源：AI生成
+    List<Message> enforcePostCompactionBudget(List<Message> messages, int historyBudget,
+                                              String conversationId, String workspaceBasePath) {
+        if (messages == null || messages.isEmpty()) {
+            return messages == null ? List.of() : messages;
+        }
+
+        List<Message> result = new ArrayList<>(messages);
+        int tokens = TokenEstimator.estimatePromptTokens(result);
+        if (tokens <= historyBudget) {
+            return result;
+        }
+
+        int spilled = spillEvictToolResults(result, conversationId, workspaceBasePath);
+        tokens = TokenEstimator.estimatePromptTokens(result);
+        if (tokens <= historyBudget) {
+            log.info("[ConversationWindow] Post-compaction spill brought history to {} <= {} (spilled={})",
+                    tokens, historyBudget, spilled);
+            return result;
+        }
+
+        int cleared = hardClearToolResults(result);
+        tokens = TokenEstimator.estimatePromptTokens(result);
+        if (tokens <= historyBudget) {
+            log.info("[ConversationWindow] Post-compaction hard clear brought history to {} <= {} (cleared={})",
+                    tokens, historyBudget, cleared);
+            return result;
+        }
+
+        while (tokens > historyBudget && !result.isEmpty()) {
+            result.remove(0);
+            ToolPairSanitizer.removeOrphans(result);
+            tokens = TokenEstimator.estimatePromptTokens(result);
+        }
+
+        if (!result.isEmpty() && tokens > historyBudget) {
+            Message shortened = truncateMessageTextToBudget(result.get(0), historyBudget);
+            if (shortened != null && shortened != result.get(0)) {
+                result.set(0, shortened);
+                tokens = TokenEstimator.estimatePromptTokens(result);
+            }
+        }
+
+        if (tokens > historyBudget) {
+            log.warn("[ConversationWindow] Post-compaction clamp could not reach budget: {} > {}",
+                    tokens, historyBudget);
+        } else {
+            log.info("[ConversationWindow] Post-compaction clamp reached history budget: {} <= {}",
+                    tokens, historyBudget);
+        }
+        return result;
+    }
+
+    /** Truncate the first plain-text message when it alone exceeds the history budget. */
+    private static Message truncateMessageTextToBudget(Message message, int budget) {
+        if (message == null || message instanceof ToolResponseMessage) {
+            return null;
+        }
+        String text = message.getText();
+        if (text == null || text.isEmpty()) {
+            return null;
+        }
+        int allowedTextTokens = Math.max(0, budget - TokenEstimator.PER_MESSAGE_OVERHEAD);
+        if (TokenEstimator.estimateTokens(text) <= allowedTextTokens) {
+            return null;
+        }
+
+        String marker = "\n...[truncated " + text.length() + " chars; "
+                + StructuredTruncator.FIDELITY_NOTE + "]...\n";
+        int contentTokens = Math.max(0, allowedTextTokens - TokenEstimator.estimateTokens(marker));
+        int allowedChars = Math.max(16, contentTokens);
+        int head = (int) (allowedChars * 0.6);
+        int tail = allowedChars - head;
+        String truncated = StructuredTruncator.truncate(text, head, tail, marker);
+
+        if (message instanceof UserMessage) {
+            return new UserMessage(truncated);
+        }
+        if (message instanceof SystemMessage) {
+            return new SystemMessage(truncated);
+        }
+        if (message instanceof AssistantMessage assistant
+                && (assistant.getToolCalls() == null || assistant.getToolCalls().isEmpty())) {
+            return new AssistantMessage(truncated);
+        }
+        return null;
     }
 
     /**
@@ -412,6 +529,7 @@ public class ConversationWindowManager {
                                           String conversationId, Long agentId,
                                           int preTokens, long spillsAtEntry,
                                           String trigger, String workspaceBasePath) {
+        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：压缩各阶段预算与 compact_status 改用 provider 可见 token 口径，工具响应正文裁剪后可见下降；代码来源：AI生成
         broadcastCompactStatus(conversationId, "start", Map.of(
                 "preTokens", preTokens,
                 "messagesIn", messages.size(),
@@ -451,10 +569,17 @@ public class ConversationWindowManager {
         List<Message> oldMessages = new ArrayList<>(messages.subList(headEnd, tailStart));
         List<Message> recentMessages = messages.subList(tailStart, messages.size());
 
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——在任何有损清理前先把预算外 SKILL.md 落到磁盘，保证后续占位符可恢复；代码来源：AI生成
+        int skillSpills = spillEvictToolResults(oldMessages, conversationId, workspaceBasePath);
+        if (skillSpills > 0) {
+            log.info("[ConversationWindow] Pre-compaction skill spill: {} load_skill result(s) preserved on disk",
+                    skillSpills);
+        }
+
         // ═══ Phase 1: Soft Trim — 裁剪旧工具结果 ═══
         int softTrimmed = softTrimToolResults(oldMessages);
         if (softTrimmed > 0) {
-            int afterTrimTokens = TokenEstimator.estimateTokens(oldMessages) + TokenEstimator.estimateTokens(recentMessages);
+            int afterTrimTokens = TokenEstimator.estimatePromptTokens(oldMessages) + TokenEstimator.estimatePromptTokens(recentMessages);
             log.info("[ConversationWindow] Phase 1 Soft trim: {} tool results trimmed, tokens={}, budget={}",
                     softTrimmed, afterTrimTokens, historyBudget);
             if (afterTrimTokens <= historyBudget) {
@@ -467,7 +592,7 @@ public class ConversationWindowManager {
         // ═══ Phase 2: Hard Clear — 替换所有旧工具结果为占位符 ═══
         int hardCleared = hardClearToolResults(oldMessages);
         if (hardCleared > 0) {
-            int afterClearTokens = TokenEstimator.estimateTokens(oldMessages) + TokenEstimator.estimateTokens(recentMessages);
+            int afterClearTokens = TokenEstimator.estimatePromptTokens(oldMessages) + TokenEstimator.estimatePromptTokens(recentMessages);
             log.info("[ConversationWindow] Phase 2 Hard clear: {} replaced, tokens={}, budget={}",
                     hardCleared, afterClearTokens, historyBudget);
             if (afterClearTokens <= historyBudget) {
@@ -502,8 +627,8 @@ public class ConversationWindowManager {
         if (toolResultStorage != null && workspaceBasePath != null) {
             int spilled = spillEvictToolResults(oldMessages, conversationId, workspaceBasePath);
             if (spilled > 0) {
-                int afterSpillTokens = TokenEstimator.estimateTokens(oldMessages)
-                        + TokenEstimator.estimateTokens(recentMessages);
+                int afterSpillTokens = TokenEstimator.estimatePromptTokens(oldMessages)
+                        + TokenEstimator.estimatePromptTokens(recentMessages);
                 log.info("[ConversationWindow] Phase 2.7 Spill evict: {} results spilled, tokens={}, budget={}",
                         spilled, afterSpillTokens, historyBudget);
                 if (afterSpillTokens <= historyBudget) {
@@ -584,12 +709,32 @@ public class ConversationWindowManager {
         }
         result.addAll(recentMessages);
 
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——压缩边界显式标记正文已不可见的 skill，并写入 boundaryMetadata 供 UI/诊断消费；代码来源：AI生成
+        Set<String> requestedSkills = LoadedSkillHistoryResolver.extractRequestedSkillNames(oldMessages);
+        Set<String> stillVisibleSkills = LoadedSkillHistoryResolver.resolveVisible(result, requestedSkills);
+        List<String> evictedSkills = new ArrayList<>();
+        for (String skill : requestedSkills) {
+            if (!stillVisibleSkills.contains(skill)) {
+                evictedSkills.add(skill);
+            }
+        }
+        if (!evictedSkills.isEmpty()) {
+            StringBuilder marker = new StringBuilder(LoadedSkillHistoryResolver.EVICTED_MARKER_PREFIX);
+            marker.append("SKILL.md bodies evicted from visible context: ");
+            for (int i = 0; i < evictedSkills.size(); i++) {
+                if (i > 0) marker.append(", ");
+                marker.append('`').append(evictedSkills.get(i)).append('`');
+            }
+            marker.append(". Re-load via load_skill before relying on their instructions.");
+            result.add(new SystemMessage(marker.toString()));
+        }
+
         // 压缩后校验
-        int resultTokens = TokenEstimator.estimateTokens(result);
+        int resultTokens = TokenEstimator.estimatePromptTokens(result);
         if (resultTokens > historyBudget && result.size() > 2) {
             log.warn("[ConversationWindow] 压缩后仍超预算: {} > {}, 执行二次裁剪", resultTokens, historyBudget);
             result = trimToFit(result, historyBudget);
-            resultTokens = TokenEstimator.estimateTokens(result);
+            resultTokens = TokenEstimator.estimatePromptTokens(result);
         }
 
         // Persist the boundary + announce completion only when the summary
@@ -606,6 +751,8 @@ public class ConversationWindowManager {
             boundaryMetadata.put("messagesSummarized", oldMessages.size());
             boundaryMetadata.put("tailKept", recentMessages.size());
             boundaryMetadata.put("toolResultsSpilled", spillsThisTurn);
+            // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——压缩边界报告正文被驱逐的 skill 名单；代码来源：AI生成
+            boundaryMetadata.put("evictedSkills", List.copyOf(evictedSkills));
             boundaryMetadata.put("anchored", anchored);
             Long summaryId = null;
             try {
@@ -624,13 +771,14 @@ public class ConversationWindowManager {
         } else if (summary != null && !summary.isBlank() && fromCache) {
             // Cached summary path — no new DB row, but emit done so the
             // frontend status bar still updates.
-            broadcastCompactStatus(conversationId, "done", Map.of(
-                    "preTokens", preTokens,
-                    "postTokens", resultTokens,
-                    "messagesSummarized", oldMessages.size(),
-                    "tailKept", recentMessages.size(),
-                    "fromCache", true
-            ));
+            Map<String, Object> cachedMetadata = new java.util.LinkedHashMap<>();
+            cachedMetadata.put("preTokens", preTokens);
+            cachedMetadata.put("postTokens", resultTokens);
+            cachedMetadata.put("messagesSummarized", oldMessages.size());
+            cachedMetadata.put("tailKept", recentMessages.size());
+            cachedMetadata.put("fromCache", true);
+            cachedMetadata.put("evictedSkills", List.copyOf(evictedSkills));
+            broadcastCompactStatus(conversationId, "done", cachedMetadata);
         }
 
         return result;
@@ -657,8 +805,9 @@ public class ConversationWindowManager {
         int accumulated = 0;
         int cutIdx = n;
 
+        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：尾部保护边界按 provider 可见 token 统计，工具响应正文参与预算；代码来源：AI生成
         for (int i = n - 1; i >= headEnd; i--) {
-            int msgTokens = TokenEstimator.estimateTokens(messages.get(i));
+            int msgTokens = TokenEstimator.estimatePromptTokens(messages.get(i));
             if (accumulated + msgTokens > softCeiling && (n - i) >= minTail) {
                 break;
             }
@@ -874,7 +1023,8 @@ public class ConversationWindowManager {
      * 计算摘要字数预算：被压缩内容 token 的 20%，不低于 500、不超过 3000。
      */
     private int computeSummaryBudget(List<Message> turnsToSummarize) {
-        int contentTokens = TokenEstimator.estimateTokens(turnsToSummarize);
+        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：摘要预算按 provider 可见消息体积计算，避免工具响应正文被漏算；代码来源：AI生成
+        int contentTokens = TokenEstimator.estimatePromptTokens(turnsToSummarize);
         int budget = (int) (contentTokens * properties.getSummaryBudgetRatio());
         return Math.max(properties.getSummaryBudgetFloor(),
                 Math.min(budget, properties.getSummaryBudgetCeiling()));
@@ -915,9 +1065,8 @@ public class ConversationWindowManager {
      *       on long tasks to be the wrong default.</li>
      * </ol>
      *
-     * <p>The {@link #PRUNE_EXEMPT_TOOLS} set still bypasses everything:
-     * sub-agent delegations are not replayable, so their full transcript
-     * stays in context.
+     * <p>{@link #PRUNE_EXEMPT_TOOLS} delegations still bypass everything;
+     * {@code load_skill} bodies only bypass while inside the pin budget.
      *
      * @param messages          full conversation in chronological order
      * @param conversationId    used to scope spill files; {@code null} disables spill
@@ -945,6 +1094,8 @@ public class ConversationWindowManager {
                 && conversationId != null && !conversationId.isEmpty();
 
         List<Message> pruned = new ArrayList<>(messages);
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——预裁剪按 pin 预算保留最新 skill 正文，预算外走 spill 而非重复/丢失；代码来源：AI生成
+        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         java.util.Set<String> seenLargeOutputs = new java.util.HashSet<>();
         int changed = 0;
         int spilled = 0;
@@ -952,19 +1103,20 @@ public class ConversationWindowManager {
             if (!(pruned.get(i) instanceof ToolResponseMessage trm)) {
                 continue;
             }
-            boolean keepFull = i == latestToolResponseIndex;
             List<ToolResponseMessage.ToolResponse> newResponses = new ArrayList<>();
             boolean messageChanged = false;
             for (ToolResponseMessage.ToolResponse r : trm.getResponses()) {
                 String data = r.responseData();
                 String name = r.name();
-                boolean exempt = name != null && PRUNE_EXEMPT_TOOLS.contains(name);
-                boolean alreadySpilled = data != null
-                        && data.startsWith(ToolResultStorage.SPILL_MARKER_PREFIX);
+                // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——最新响应保真不覆盖 skill pin 预算，预算外最新 SKILL.md 也必须 spill；代码来源：AI生成
+                boolean keepFull = i == latestToolResponseIndex
+                        && !(LOAD_SKILL_TOOL.equals(name) && !pinnedSkillIds.contains(r.id()));
+                boolean protectedResponse = isProtectedToolResponse(r, pinnedSkillIds);
+                boolean alreadySpilled = isSpillMarker(r);
 
-                // Pass through: the latest response, exempt tools, empty bodies,
-                // already-spilled previews — none should be rewritten.
-                if (keepFull || exempt || data == null || data.isEmpty() || alreadySpilled) {
+                // Pass through: the latest response, pinned skills, delegations,
+                // empty bodies and already-spilled previews.
+                if (keepFull || protectedResponse || data == null || data.isEmpty() || alreadySpilled) {
                     newResponses.add(r);
                     if (data != null && data.length() > DEDUP_MIN_CHARS) {
                         seenLargeOutputs.add(data);
@@ -972,8 +1124,11 @@ public class ConversationWindowManager {
                     continue;
                 }
 
-                // Dedup: identical body seen in a later turn already.
-                if (data.length() > DEDUP_MIN_CHARS && seenLargeOutputs.contains(data)) {
+                // Dedup: identical body seen in a later turn already. Skill
+                // bodies are deliberately excluded — an unpinned SKILL.md must
+                // be spilled with a path, not replaced by a pointer-less dedup line.
+                if (!LOAD_SKILL_TOOL.equals(name)
+                        && data.length() > DEDUP_MIN_CHARS && seenLargeOutputs.contains(data)) {
                     String replacement = "[" + name
                             + "] duplicate tool output omitted; same content appeared later.";
                     newResponses.add(new ToolResponseMessage.ToolResponse(r.id(), name, replacement));
@@ -984,8 +1139,11 @@ public class ConversationWindowManager {
                 // Spill on demand: route oversized bodies to disk so the model
                 // can read_file them rather than losing them to a lossy summary.
                 if (canSpill) {
-                    String candidate = toolResultStorage.persistIfOversized(
-                            data, name, r.id(), conversationId, workspaceBasePath);
+                    String candidate = LOAD_SKILL_TOOL.equals(name)
+                            ? toolResultStorage.persistSkillIfNeeded(
+                                    data, name, r.id(), conversationId, workspaceBasePath)
+                            : toolResultStorage.persistIfOversized(
+                                    data, name, r.id(), conversationId, workspaceBasePath);
                     if (candidate != null
                             && candidate.startsWith(ToolResultStorage.SPILL_MARKER_PREFIX)) {
                         newResponses.add(new ToolResponseMessage.ToolResponse(r.id(), name, candidate));
@@ -1047,6 +1205,85 @@ public class ConversationWindowManager {
                 && PRUNE_EXEMPT_TOOLS.contains(r.name());
     }
 
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——按“最新优先 + 总量上限”挑选可原文保留的 load_skill 响应，其余响应走 spill；代码来源：AI生成
+    /**
+     * Pick the newest load_skill responses whose combined body stays inside
+     * the configured pin budget. A single body larger than the remaining
+     * budget is not pinned at all; it must be spilled instead of consuming
+     * the whole context window.
+     */
+    private Set<String> selectPinnedSkillResponseIds(List<Message> messages) {
+        Set<String> pinned = new LinkedHashSet<>();
+        if (messages == null || messages.isEmpty()) {
+            return pinned;
+        }
+        int maxCount = skillPinMaxCount();
+        int maxChars = skillPinMaxChars();
+        if (maxCount <= 0 || maxChars <= 0) {
+            return pinned;
+        }
+        long usedChars = 0;
+        // Newest first: the most recently loaded skill is the one the model
+        // is most likely to be acting on right now.
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if (!(messages.get(i) instanceof ToolResponseMessage trm) || trm.getResponses() == null) {
+                continue;
+            }
+            List<ToolResponseMessage.ToolResponse> responses = trm.getResponses();
+            for (int j = responses.size() - 1; j >= 0; j--) {
+                ToolResponseMessage.ToolResponse r = responses.get(j);
+                if (r == null || !LOAD_SKILL_TOOL.equals(r.name()) || isSpillMarker(r)
+                        || r.id() == null || pinned.contains(r.id())) {
+                    continue;
+                }
+                String body = r.responseData();
+                if (body == null || body.isBlank() || pinned.size() >= maxCount) {
+                    continue;
+                }
+                if (usedChars + body.length() > maxChars) {
+                    continue;
+                }
+                pinned.add(r.id());
+                usedChars += body.length();
+            }
+        }
+        return pinned;
+    }
+
+    /** Delegations stay unconditionally exempt; skill bodies only when pinned. */
+    private boolean isProtectedToolResponse(ToolResponseMessage.ToolResponse r, Set<String> pinnedSkillIds) {
+        if (r == null) {
+            return false;
+        }
+        if (isSpillMarker(r)) {
+            return true; // never destroy the read_file pointer
+        }
+        if (LOAD_SKILL_TOOL.equals(r.name())) {
+            return pinnedSkillIds != null && pinnedSkillIds.contains(r.id());
+        }
+        return isExemptTool(r);
+    }
+
+    /** Try to spill an unpinned SKILL.md body; returns the original on any failure. */
+    private String persistSkillIfNeeded(ToolResponseMessage.ToolResponse r, Set<String> pinnedSkillIds,
+                                        String conversationId, String workspaceBasePath) {
+        if (r == null || toolResultStorage == null || isSpillMarker(r)
+                || conversationId == null || conversationId.isBlank()
+                || (pinnedSkillIds != null && pinnedSkillIds.contains(r.id()))) {
+            return r == null ? null : r.responseData();
+        }
+        return toolResultStorage.persistSkillIfNeeded(
+                r.responseData(), r.name(), r.id(), conversationId, workspaceBasePath);
+    }
+
+    private int skillPinMaxCount() {
+        return properties == null ? DEFAULT_SKILL_PIN_MAX_COUNT : properties.getSkillPinMaxCount();
+    }
+
+    private int skillPinMaxChars() {
+        return properties == null ? DEFAULT_SKILL_PIN_MAX_CHARS : properties.getSkillPinMaxChars();
+    }
+
     /**
      * Age-based compaction. Replace bodies of all tool responses older than
      * the {@code keepRecentN} most recent with a one-line placeholder, while
@@ -1073,6 +1310,8 @@ public class ConversationWindowManager {
             return messages;
         }
         List<Message> out = new ArrayList<>(messages);
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——老化压缩只保留预算内 skill 正文，其余给出可重载/可恢复占位符；代码来源：AI生成
+        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         int seen = 0;
         int compacted = 0;
         boolean anyChange = false;
@@ -1092,12 +1331,13 @@ public class ConversationWindowManager {
             for (ToolResponseMessage.ToolResponse r : trm.getResponses()) {
                 String body = r.responseData();
                 String name = r.name();
-                boolean exempt = name != null && PRUNE_EXEMPT_TOOLS.contains(name);
-                if (exempt || body == null || body.isEmpty()) {
+                if (isProtectedToolResponse(r, pinnedSkillIds) || body == null || body.isEmpty()) {
                     newResponses.add(r);
                     continue;
                 }
-                String placeholder = buildAgedPlaceholder(name, body);
+                String placeholder = LOAD_SKILL_TOOL.equals(name)
+                        ? buildEvictedSkillPlaceholder(body)
+                        : buildAgedPlaceholder(name, body);
                 if (placeholder.length() < body.length()) {
                     newResponses.add(new ToolResponseMessage.ToolResponse(r.id(), name, placeholder));
                     messageChanged = true;
@@ -1118,6 +1358,17 @@ public class ConversationWindowManager {
                     compacted, keepRecentN);
         }
         return anyChange ? out : messages;
+    }
+
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——skill 正文被驱逐时给出重载提示，并在已 spill 时保留磁盘路径；代码来源：AI生成
+    /** Placeholder for a load_skill body outside the inline pin budget. */
+    static String buildEvictedSkillPlaceholder(String body) {
+        String base = buildAgedPlaceholder(LOAD_SKILL_TOOL, body);
+        boolean spilled = body != null && body.startsWith(ToolResultStorage.SPILL_MARKER_PREFIX);
+        return base + (spilled
+                ? " SKILL.md body is on disk above; use read_file if you need the exact original snapshot, "
+                        + "or call load_skill again for the current version."
+                : " SKILL.md body is no longer in context; call load_skill again before relying on its instructions.");
     }
 
     /**
@@ -1177,6 +1428,8 @@ public class ConversationWindowManager {
      */
     int softTrimToolResults(List<Message> messages) {
         int trimmed = 0;
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——软裁剪按 pin 预算保护 skill 正文，避免把未 pin 的 SKILL.md 截成不可恢复的片段；代码来源：AI生成
+        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         for (int i = 0; i < messages.size(); i++) {
             if (messages.get(i) instanceof ToolResponseMessage trm) {
                 List<ToolResponseMessage.ToolResponse> newResponses = new ArrayList<>();
@@ -1187,9 +1440,11 @@ public class ConversationWindowManager {
                         newResponses.add(r);
                         continue;
                     }
-                    if (isExemptTool(r)) {
-                        // Move 4: load_skill / delegateToAgent outputs are not
-                        // safely recoverable — pass through verbatim.
+                    if (isProtectedToolResponse(r, pinnedSkillIds)
+                            || LOAD_SKILL_TOOL.equals(r.name())) {
+                        // Pinned skill bodies and delegations pass through;
+                        // unpinned skill bodies are left intact here so the
+                        // lossless spill phase can still see the full text.
                         newResponses.add(r);
                         continue;
                     }
@@ -1221,6 +1476,8 @@ public class ConversationWindowManager {
      */
     int hardClearToolResults(List<Message> messages) {
         int cleared = 0;
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——硬清理仅保护预算内 skill；被驱逐正文改为可重载占位符；代码来源：AI生成
+        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         for (int i = 0; i < messages.size(); i++) {
             if (messages.get(i) instanceof ToolResponseMessage trm) {
                 boolean changed = false;
@@ -1230,13 +1487,15 @@ public class ConversationWindowManager {
                         replaced.add(r);
                         continue;
                     }
-                    if (isExemptTool(r)) {
-                        // Move 4: exempt tools survive Phase 2 unchanged.
+                    if (isProtectedToolResponse(r, pinnedSkillIds)) {
+                        // Pinned skills / delegations / spill pointers survive Phase 2.
                         replaced.add(r);
                         continue;
                     }
-                    replaced.add(new ToolResponseMessage.ToolResponse(r.id(), r.name(),
-                            buildInformativeCleared(r.name(), r.responseData())));
+                    String placeholder = LOAD_SKILL_TOOL.equals(r.name())
+                            ? buildEvictedSkillPlaceholder(r.responseData())
+                            : buildInformativeCleared(r.name(), r.responseData());
+                    replaced.add(new ToolResponseMessage.ToolResponse(r.id(), r.name(), placeholder));
                     changed = true;
                 }
                 if (changed) {
@@ -1255,14 +1514,15 @@ public class ConversationWindowManager {
      */
     int prePruneForSummary(List<Message> messages) {
         int pruned = 0;
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——摘要输入预清理同样遵守 skill pin 预算；代码来源：AI生成
+        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         for (int i = 0; i < messages.size(); i++) {
             if (messages.get(i) instanceof ToolResponseMessage trm) {
                 // Move 4: skip the entire ToolResponseMessage if every
                 // response is either a spill marker or an exempt tool —
                 // there's nothing to prune.
                 boolean hasSubstantial = trm.getResponses().stream()
-                        .anyMatch(r -> !isSpillMarker(r)
-                                && !isExemptTool(r)
+                        .anyMatch(r -> !isProtectedToolResponse(r, pinnedSkillIds)
                                 && r.responseData() != null
                                 && r.responseData().length() > 200);
                 if (hasSubstantial) {
@@ -1272,13 +1532,15 @@ public class ConversationWindowManager {
                             placeholders.add(r);
                             continue;
                         }
-                        if (isExemptTool(r)) {
-                            // Move 4: exempt tools survive Phase 3 pre-prune.
+                        if (isProtectedToolResponse(r, pinnedSkillIds)) {
+                            // Pinned skills / delegations / spill pointers survive Phase 3.
                             placeholders.add(r);
                             continue;
                         }
-                        placeholders.add(new ToolResponseMessage.ToolResponse(r.id(), r.name(),
-                                "[旧工具输出已清理以节省上下文空间]"));
+                        String placeholder = LOAD_SKILL_TOOL.equals(r.name())
+                                ? buildEvictedSkillPlaceholder(r.responseData())
+                                : "[旧工具输出已清理以节省上下文空间]";
+                        placeholders.add(new ToolResponseMessage.ToolResponse(r.id(), r.name(), placeholder));
                     }
                     messages.set(i, ToolResponseMessage.builder().responses(placeholders).build());
                     pruned++;
@@ -1304,8 +1566,8 @@ public class ConversationWindowManager {
      *
      * <p>Skips:
      * <ul>
-     *   <li>Exempt tools ({@link #PRUNE_EXEMPT_TOOLS}) — not safely
-     *       recoverable.</li>
+     *   <li>Pinned skill bodies and non-replayable delegations; unpinned
+     *       {@code load_skill} bodies use the skill-specific spill path.</li>
      *   <li>Already-spilled markers — re-spilling would just overwrite the
      *       same file.</li>
      *   <li>Bodies under {@code perResultThresholdChars} — too small to
@@ -1320,12 +1582,14 @@ public class ConversationWindowManager {
             return 0;
         }
         int spilled = 0;
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——Phase 2.7 对预算外 SKILL.md 使用强制 spill，保留可恢复路径；代码来源：AI生成
+        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         for (int i = 0; i < messages.size(); i++) {
             if (!(messages.get(i) instanceof ToolResponseMessage trm)) continue;
             List<ToolResponseMessage.ToolResponse> newResponses = new ArrayList<>();
             boolean changed = false;
             for (ToolResponseMessage.ToolResponse r : trm.getResponses()) {
-                if (isSpillMarker(r) || isExemptTool(r)) {
+                if (isProtectedToolResponse(r, pinnedSkillIds)) {
                     newResponses.add(r);
                     continue;
                 }
@@ -1334,8 +1598,11 @@ public class ConversationWindowManager {
                     newResponses.add(r);
                     continue;
                 }
-                String spilledBody = toolResultStorage.persistIfOversized(
-                        data, r.name(), r.id(), conversationId, workspaceBasePath);
+                String spilledBody = LOAD_SKILL_TOOL.equals(r.name())
+                        ? toolResultStorage.persistSkillIfNeeded(
+                                data, r.name(), r.id(), conversationId, workspaceBasePath)
+                        : toolResultStorage.persistIfOversized(
+                                data, r.name(), r.id(), conversationId, workspaceBasePath);
                 if (spilledBody != data) {
                     // persistIfOversized replaced the body with a spill marker
                     newResponses.add(new ToolResponseMessage.ToolResponse(
@@ -1436,6 +1703,7 @@ public class ConversationWindowManager {
      * 将消息列表序列化为摘要 LLM 可消化的文本格式。
      * 长内容做 head+tail 截断，比简单截断保留更多信息。
      */
+    // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：摘要序列化显式提取工具响应正文和工具调用参数，避免 summary LLM 只看到空的 [TOOL RESULT]；代码来源：AI生成
     private String serializeForSummary(List<Message> messages) {
         StringBuilder sb = new StringBuilder();
         for (Message msg : messages) {
@@ -1447,7 +1715,7 @@ public class ConversationWindowManager {
                 default -> "[OTHER]";
             };
 
-            String text = msg.getText();
+            String text = extractSummaryText(msg);
             if (text != null && text.length() > CONTENT_MAX) {
                 String marker = "\n...[truncated " + text.length() + " chars; "
                         + StructuredTruncator.FIDELITY_NOTE + "]...\n";
@@ -1459,17 +1727,60 @@ public class ConversationWindowManager {
         return sb.toString();
     }
 
+    /** Extract provider-visible text for the summary LLM, including tool bodies. */
+    private static String extractSummaryText(Message msg) {
+        if (msg == null) {
+            return "";
+        }
+        if (msg instanceof ToolResponseMessage toolResponse) {
+            if (toolResponse.getResponses() == null || toolResponse.getResponses().isEmpty()) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder();
+            for (ToolResponseMessage.ToolResponse r : toolResponse.getResponses()) {
+                if (r == null) {
+                    continue;
+                }
+                String name = (r.name() == null || r.name().isBlank()) ? "tool" : r.name();
+                sb.append('[').append(name).append("] ")
+                        .append(r.responseData() == null ? "" : r.responseData())
+                        .append('\n');
+            }
+            return sb.toString().stripTrailing();
+        }
+        if (msg instanceof AssistantMessage assistant
+                && assistant.getToolCalls() != null && !assistant.getToolCalls().isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            String text = assistant.getText();
+            if (text != null) {
+                sb.append(text);
+            }
+            for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+                if (call == null) {
+                    continue;
+                }
+                sb.append("\n[tool_call ").append(call.name())
+                        .append(" id=").append(call.id()).append("] ")
+                        .append(call.arguments() == null ? "" : call.arguments());
+            }
+            return sb.toString();
+        }
+        String text = msg.getText();
+        return text == null ? "" : text;
+    }
+
     // ==================== 辅助方法 ====================
 
     /**
      * 二次裁剪：从前往后移除消息直到 token 预算满足。
      */
     private List<Message> trimToFit(List<Message> messages, int budget) {
+        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：二次裁剪按 provider 可见 token 计算，包含工具响应正文与工具调用参数；代码来源：AI生成
         int startIndex = 0;
-        int totalTokens = TokenEstimator.estimateTokens(messages);
+        int totalTokens = TokenEstimator.estimatePromptTokens(messages);
 
         while (totalTokens > budget && startIndex < messages.size() - 2) {
-            totalTokens -= TokenEstimator.estimateTokens(messages.get(startIndex));
+            totalTokens -= TokenEstimator.estimatePromptTokens(messages.get(startIndex));
             startIndex++;
         }
 
@@ -1560,7 +1871,8 @@ public class ConversationWindowManager {
             return compactForRetry(messages);
         }
 
-        int currentTokens = TokenEstimator.estimateTokens(messages);
+        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：PTL 强制压缩按 provider 可见 token 判定是否真正减小；代码来源：AI生成
+        int currentTokens = TokenEstimator.estimatePromptTokens(messages);
         // Force the history budget into the bottom quartile of current size
         // — but never under 2k so the post-trim window still has room for
         // summary + anchor + a couple of recent turns. Tail budget is one
@@ -1586,7 +1898,7 @@ public class ConversationWindowManager {
                 chatModel, conversationId, agentId, currentTokens, spillsAtEntry,
                 "prompt_too_long", null);
 
-        if (compacted == messages || TokenEstimator.estimateTokens(compacted) >= currentTokens) {
+        if (compacted == messages || TokenEstimator.estimatePromptTokens(compacted) >= currentTokens) {
             log.warn("[ConversationWindow] PTL structured compaction had no effect for conv={}, falling back to tail-only",
                     conversationId);
             return compactForRetry(messages);

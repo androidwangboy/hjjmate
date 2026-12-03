@@ -402,8 +402,11 @@ public class StepExecutionNode implements NodeAction {
                 }
 
                 Set<String> requestedSkills = ActionNode.extractLoadedSkillNames(allToolCalls);
-                if (!requestedSkills.isEmpty() && loadedSkills.addAll(requestedSkills)) {
-                    log.debug("[StepExecution] pinned loaded skills in plan state: {}", requestedSkills);
+                // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——plan 路径与 ActionNode 共用成功响应过滤，避免失败/被拒 load_skill 写入 state；代码来源：AI生成
+                Set<String> successfulLoads = ActionNode.retainSuccessfulLoads(
+                        allToolCalls, requestedSkills, toolResponses);
+                if (!successfulLoads.isEmpty() && loadedSkills.addAll(successfulLoads)) {
+                    log.debug("[StepExecution] pinned successfully loaded skills in plan state: {}", successfulLoads);
                 }
 
                 // 将工具响应追加到消息
@@ -822,9 +825,13 @@ public class StepExecutionNode implements NodeAction {
                 """;
         messages.add(new SystemMessage(enhancedSystemPrompt));
         // Runtime skill catalog (rendered here instead of baked into the system
-        // prompt), ranked with skills already loaded during this graph run.
+        // prompt). The plan path passes a textual workingContext to the model,
+        // not the original load_skill ToolResponse messages, so no SKILL.md
+        // body is actually visible here. Pinning from state alone would tell
+        // the model a skill is loaded when it only has a summary mention.
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——plan catalog 不再按 state 盲 pin；仅 provider 可见正文算已加载；代码来源：AI生成
         if (skillCatalogRenderer != null) {
-            String skillCatalog = skillCatalogRenderer.render(accessor.loadedSkills());
+            String skillCatalog = skillCatalogRenderer.render(java.util.Set.of());
             if (skillCatalog != null && !skillCatalog.isBlank()) {
                 messages.add(new SystemMessage(skillCatalog));
             }

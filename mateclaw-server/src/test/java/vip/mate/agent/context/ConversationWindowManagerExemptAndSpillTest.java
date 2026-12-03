@@ -2,19 +2,32 @@ package vip.mate.agent.context;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
 import vip.mate.agent.graph.executor.ToolResultStorage;
+import vip.mate.channel.web.ChatStreamTracker;
+import vip.mate.config.ConversationWindowProperties;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Move 4 — behavioral tests that would FAIL on the pre-Move-4 code.
@@ -290,10 +303,138 @@ class ConversationWindowManagerExemptAndSpillTest {
                 "non-exempt read_file should have been modified by at least one phase");
     }
 
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——覆盖预算外 SKILL.md 的 spill、恢复路径与可重载占位符；代码来源：AI生成
+    @Test
+    @DisplayName("oversized SKILL.md outside pin budget is spilled with a recoverable path")
+    void oversizedSkillBodyIsSpilledWhenOutsidePinBudget() {
+        String oversized = "[mate-skill-md]\n" + "constraint: keep this verbatim\n".repeat(160);
+        String marker = ToolResultStorage.SPILL_MARKER_PREFIX
+                + " tool=load_skill full_chars=" + oversized.length()
+                + " path=/tmp/skills/call-load_skill.txt\n[Preview]";
+        ToolResultStorage storage = mock(ToolResultStorage.class);
+        when(storage.persistSkillIfNeeded(oversized, "load_skill", "call-load_skill", "conv-1", "/tmp/ws"))
+                .thenReturn(marker);
+        ConversationWindowManager mgr = newManagerWithPin(0, 1, storage);
+        List<Message> messages = new ArrayList<>(List.of(trm("load_skill", oversized)));
+
+        int spilled = mgr.spillEvictToolResults(messages, "conv-1", "/tmp/ws");
+
+        assertEquals(1, spilled);
+        String body = ((ToolResponseMessage) messages.get(0)).getResponses().get(0).responseData();
+        assertEquals(marker, body);
+        verify(storage).persistSkillIfNeeded(oversized, "load_skill", "call-load_skill", "conv-1", "/tmp/ws");
+    }
+
+    @Test
+    @DisplayName("unpinned SKILL.md is replaced by a re-loadable placeholder")
+    void unpinnedSkillBodyGetsReloadablePlaceholder() {
+        ConversationWindowManager mgr = newManagerWithPin(0, 1, null);
+        String body = "SKILL.md\n" + "rule: do not skip\n".repeat(30);
+        List<Message> messages = new ArrayList<>(List.of(trm("load_skill", body)));
+
+        mgr.prePruneForSummary(messages);
+
+        String cleared = ((ToolResponseMessage) messages.get(0)).getResponses().get(0).responseData();
+        assertTrue(cleared.contains("call load_skill again"),
+                "unpinned skill body must tell the model how to recover it; was: " + cleared);
+    }
+
+    @Test
+    @DisplayName("aged spilled skill placeholder keeps the on-disk path")
+    void agedSpilledSkillKeepsPath() {
+        String spillMarker = ToolResultStorage.SPILL_MARKER_PREFIX
+                + " tool=load_skill full_chars=9000 path=/tmp/skills/call-1.txt\n[Preview]";
+
+        String placeholder = ConversationWindowManager.buildEvictedSkillPlaceholder(spillMarker);
+
+        assertTrue(placeholder.contains("/tmp/skills/call-1.txt"));
+        assertTrue(placeholder.contains("load_skill"));
+    }
+
+    // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：补充 context_usage 前后对比测试，验证工具响应正文裁剪后历史 token 与占用量真实下降；代码来源：AI生成
+    @Test
+    @DisplayName("fitToWindow broadcasts a lower historyTokens after tool response compaction")
+    @SuppressWarnings("unchecked")
+    void contextUsageDropsAfterCompaction() {
+        ConversationWindowProperties props = new ConversationWindowProperties();
+        props.setDefaultMaxInputTokens(3000);
+        props.setCompactTriggerRatio(0.5);
+        props.setPreserveRecentPairs(2);
+        props.setProtectLastMinMessages(4);
+        props.setPairSafeMinPrefixToCompact(2);
+
+        ConversationWindowManager mgr = new ConversationWindowManager(props, null, null);
+        ChatStreamTracker tracker = mock(ChatStreamTracker.class);
+        mgr.setStreamTracker(tracker);
+
+        ChatModel chatModel = mock(ChatModel.class);
+        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
+                new Generation(new AssistantMessage("SUMMARY")))));
+
+        // 修改人:祝奔；时间：2026-12-03T10:09:03.958Z；修改原因/内容：测试正文改为互不相同，避免被预裁剪去重导致压缩不触发；代码来源：AI生成
+        List<Message> history = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            history.add(new UserMessage("turn-" + i));
+            history.add(trm("read_file", "x".repeat(2000) + i));
+        }
+
+        mgr.fitToWindow(history, "system", "current", 3000, chatModel, "conv-usage", null);
+
+        ArgumentCaptor<Object> payloadCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(tracker, times(2)).broadcastObject(eq("conv-usage"), eq("context_usage"), payloadCaptor.capture());
+
+        Map<String, Object> before = (Map<String, Object>) payloadCaptor.getAllValues().get(0);
+        Map<String, Object> after = (Map<String, Object>) payloadCaptor.getAllValues().get(1);
+        int beforeHistory = ((Number) before.get("historyTokens")).intValue();
+        int afterHistory = ((Number) after.get("historyTokens")).intValue();
+        int beforeUsed = ((Number) before.get("usedTokens")).intValue();
+        int afterUsed = ((Number) after.get("usedTokens")).intValue();
+
+        assertTrue(beforeHistory > afterHistory,
+                "historyTokens must fall after tool response trimming: " + beforeHistory + " -> " + afterHistory);
+        assertTrue(beforeUsed > afterUsed,
+                "usedTokens must fall after compaction: " + beforeUsed + " -> " + afterUsed);
+    }
+
+    // 修改人:祝奔；时间：2026-12-03T10:17:37.647Z；修改原因/内容：补充历史预算与压缩后钳制测试，覆盖固定前缀过大导致 usedTokens 超窗口的问题；代码来源：AI生成
+    @Test
+    @DisplayName("historyBudget never exceeds the window left by fixed prefix")
+    void historyBudgetRespectsRemainingWindow() {
+        ConversationWindowManager mgr = newManager();
+
+        assertEquals(0, mgr.computeHistoryBudget(32000, 40000, 1600),
+                "fixed prefix already exceeds the window — history budget must be zero");
+        assertEquals(10400, mgr.computeHistoryBudget(32000, 20000, 1600),
+                "history budget must subtract system/current/tools and the safety reserve");
+    }
+
+    @Test
+    @DisplayName("post-compaction clamp forces an oversized tool response under budget")
+    void postCompactionClampForcesBudget() {
+        ConversationWindowManager mgr = newManager();
+        List<Message> history = List.of(trm("read_file", "x".repeat(10000)));
+
+        List<Message> clamped = mgr.enforcePostCompactionBudget(history, 500, "conv-clamp", null);
+
+        assertTrue(TokenEstimator.estimatePromptTokens(clamped) <= 500,
+                "clamped history must fit the budget: " + TokenEstimator.estimatePromptTokens(clamped));
+    }
+
     // ==================== helpers ====================
 
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——测试skill pin预算与spill回退；代码来源：AI生成
     private static ConversationWindowManager newManagerWithStorage(ToolResultStorage storage) {
         ConversationWindowManager mgr = new ConversationWindowManager(null, null, null);
+        mgr.setToolResultStorage(storage);
+        return mgr;
+    }
+
+    private static ConversationWindowManager newManagerWithPin(int maxCount, int maxChars,
+                                                              ToolResultStorage storage) {
+        ConversationWindowProperties props = new ConversationWindowProperties();
+        props.setSkillPinMaxCount(maxCount);
+        props.setSkillPinMaxChars(maxChars);
+        ConversationWindowManager mgr = new ConversationWindowManager(props, null, null);
         mgr.setToolResultStorage(storage);
         return mgr;
     }

@@ -1,6 +1,8 @@
 package vip.mate.agent.context;
 
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 
@@ -30,6 +32,12 @@ public final class TokenEstimator {
      * Conservative — slightly overestimates so budget guards don't underrun.
      */
     static final int PER_TOOL_OVERHEAD = 12;
+
+    // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：新增 provider 可见估算的结构开销常量，避免工具响应正文与工具调用参数被 getText() 漏算；代码来源：AI生成
+    /** Tool response framing (id/name/role) not covered by responseData(). */
+    static final int PER_TOOL_RESPONSE_OVERHEAD = 6;
+    /** Tool call framing (id/type/name) not covered by arguments(). */
+    static final int PER_TOOL_CALL_OVERHEAD = 6;
 
     private TokenEstimator() {
     }
@@ -79,6 +87,61 @@ public final class TokenEstimator {
         return messages.stream()
                 .mapToInt(TokenEstimator::estimateTokens)
                 .sum();
+    }
+
+    /**
+     * Estimate the token cost actually visible to the provider for one message.
+     * Unlike {@link #estimateTokens(Message)} this includes tool response bodies
+     * and tool-call arguments, which Spring AI stores outside {@code getText()}.
+     */
+    // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：新增 provider 可见消息 token 估算，覆盖 ToolResponseMessage.responseData 与 AssistantMessage.toolCalls.arguments；代码来源：AI生成
+    public static int estimatePromptTokens(Message message) {
+        if (message == null) {
+            return 0;
+        }
+
+        int tokens = estimateTokens(message.getText());
+        if (message instanceof ToolResponseMessage toolResponse) {
+            if (toolResponse.getResponses() != null) {
+                for (ToolResponseMessage.ToolResponse response : toolResponse.getResponses()) {
+                    if (response == null) {
+                        continue;
+                    }
+                    tokens += estimateTokens(response.name())
+                            + estimateTokens(response.responseData())
+                            + PER_TOOL_RESPONSE_OVERHEAD;
+                }
+            }
+        } else if (message instanceof AssistantMessage assistant) {
+            if (assistant.getToolCalls() != null) {
+                for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+                    if (call == null) {
+                        continue;
+                    }
+                    tokens += estimateTokens(call.type())
+                            + estimateTokens(call.name())
+                            + estimateTokens(call.arguments())
+                            + PER_TOOL_CALL_OVERHEAD;
+                }
+            }
+        }
+        return tokens + PER_MESSAGE_OVERHEAD;
+    }
+
+    /**
+     * Estimate the provider-visible token cost of a message list.
+     * Kept separate from {@link #estimateTokens(List)} so text-only callers
+     * keep their previous accounting while prompt-budget callers see tool bodies.
+     */
+    public static int estimatePromptTokens(List<Message> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return 0;
+        }
+        int total = 0;
+        for (Message message : messages) {
+            total += estimatePromptTokens(message);
+        }
+        return total;
     }
 
     /**

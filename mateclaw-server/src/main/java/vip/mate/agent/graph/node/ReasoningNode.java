@@ -139,6 +139,9 @@ public class ReasoningNode implements NodeAction {
      */
     private static final int KEEP_RECENT_TOOL_RESPONSES = 5;
 
+    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——loaded-skill hint 的可识别标记；代码来源：AI生成
+    static final String LOADED_SKILLS_HINT_MARKER = "[skill-visibility] ";
+
     private static final int LONG_FORM_MIN_REQUEST_CHARS = 3_000;
     private static final Pattern ARABIC_CHAR_COUNT_PATTERN = Pattern.compile(
             "(\\d{1,3}(?:[,，]\\d{3})+|\\d+(?:\\.\\d+)?)\\s*(万|千|k|K)?\\s*(字|字符|中文字|汉字|word|words)");
@@ -925,14 +928,7 @@ public class ReasoningNode implements NodeAction {
         // suffix so the model still sees which skills it already pulled in
         // via load_skill this run, without invalidating the cached
         // system+catalog SystemMessage prefix.
-        java.util.Set<String> loadedThisRun = accessor.loadedSkills();
-        if (loadedThisRun != null && !loadedThisRun.isEmpty()) {
-            String hint = renderLoadedSkillsHint(loadedThisRun);
-            if (hint != null) {
-                nonHistoryPrefix.add(new SystemMessage(hint));
-            }
-        }
-
+        //
         if (conversationWindowManager != null) {
             // Age-based compaction first: drop the body of tool responses
             // older than the K most recent into a one-line placeholder that
@@ -941,14 +937,25 @@ public class ReasoningNode implements NodeAction {
             // path so read_file can still recover the original. Without
             // this, even spilled previews (~1-2 KB each) accumulate across
             // 30+ tool calls and bloat the prompt the model sees every turn.
-            messages = conversationWindowManager.compactAgedToolResponses(
-                    messages, KEEP_RECENT_TOOL_RESPONSES);
-            // Pass conversationId + workspaceBasePath so oversized older
-            // tool results can be spilled to the workspace spill directory
-            // (preserving the full body for read_file recovery) instead of
-            // being rewritten into a lossy single-line summary.
+            // Pass conversationId + workspaceBasePath first so oversized older
+            // tool results — especially SKILL.md bodies outside the pin budget —
+            // are spilled to disk before any aged placeholder can discard them.
             messages = conversationWindowManager.pruneOldToolResultsForModelInput(
                     messages, conversationId, workspaceBasePath);
+            // Age-based compaction then drops the body of tool responses older
+            // than the K most recent into a one-line placeholder, preserving
+            // the toolCallId / tool name and any on-disk spill path.
+            messages = conversationWindowManager.compactAgedToolResponses(
+                    messages, KEEP_RECENT_TOOL_RESPONSES);
+        }
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——必须在预算裁剪/压缩之后再判定“正文仍可见”，否则 hint 会基于即将被丢弃的响应谎称已加载；代码来源：AI生成
+        java.util.Set<String> visibleLoaded = vip.mate.agent.context.LoadedSkillHistoryResolver
+                .resolveVisible(messages, accessor.loadedSkills());
+        if (visibleLoaded != null && !visibleLoaded.isEmpty()) {
+            String hint = renderLoadedSkillsHint(visibleLoaded);
+            if (hint != null) {
+                nonHistoryPrefix.add(new SystemMessage(hint));
+            }
         }
         List<Message> promptMessages = new ArrayList<>(nonHistoryPrefix);
         promptMessages.addAll(messages);
@@ -977,13 +984,14 @@ public class ReasoningNode implements NodeAction {
         // and the advertised tool schemas consume. Logged on the turn's first
         // call so a small-window overflow is diagnosable per block instead of
         // surfacing as an opaque provider 400.
-        int prefixEstimateTokens = TokenEstimator.estimateTokens(nonHistoryPrefix);
+        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：前缀与历史 token 统计改用 provider 可见口径，避免工具响应正文在诊断和预算守卫中被漏算；代码来源：AI生成
+        int prefixEstimateTokens = TokenEstimator.estimatePromptTokens(nonHistoryPrefix);
         int toolSchemaEstimateTokens = TokenEstimator.estimateToolsTokens(activeCallbacks);
         if (accessor.llmCallCount() == 0) {
             log.info("[ReasoningNode] Prefix accounting conv={}: window={} tokens, prefix={} "
                             + "(system+context+wiki+skills+ledger), toolSchemas={}, history={}",
                     conversationId, loopContextWindowTokens(), prefixEstimateTokens,
-                    toolSchemaEstimateTokens, TokenEstimator.estimateTokens(messages));
+                    toolSchemaEstimateTokens, TokenEstimator.estimatePromptTokens(messages));
         }
         // The prefix cannot be compacted (history compaction is the only lever),
         // so a prefix that alone exceeds the window makes the request doomed —
@@ -1060,6 +1068,18 @@ public class ReasoningNode implements NodeAction {
                 if (compactedMessages != null && compactedMessages.size() < messages.size()) {
                     // Reuse the SAME non-history prefix — wiki/runtime context preserved.
                     List<Message> retryPromptMessages = new ArrayList<>(nonHistoryPrefix);
+                    // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——PTL 压缩后重算 loaded-skill hint，避免压缩已移出正文仍提示“已加载”；代码来源：AI生成
+                    // 修改人:祝奔；时间：2026-12-03T08:27:03.803Z；修改原因/内容：JDK 21 编译修复——SystemMessage 使用 Message.getText() 读取正文；代码来源：AI生成
+                    retryPromptMessages.removeIf(m -> m instanceof SystemMessage sm
+                            && sm.getText() != null
+                            && sm.getText().startsWith(LOADED_SKILLS_HINT_MARKER));
+                    java.util.Set<String> retryVisible = vip.mate.agent.context.LoadedSkillHistoryResolver
+                            .resolveVisible(compactedMessages, accessor.loadedSkills());
+                    String retryHint = renderLoadedSkillsHint(retryVisible);
+                    if (retryHint != null) {
+                        // hint 属易变后缀，插在 prefix 末尾，保持静态段前缀稳定
+                        retryPromptMessages.add(new SystemMessage(retryHint));
+                    }
                     retryPromptMessages.addAll(compactedMessages);
                     Prompt retryPrompt = new Prompt(retryPromptMessages, options);
                     log.info("[ReasoningNode] Retrying with compacted messages: {} -> {} messages",
@@ -1498,6 +1518,8 @@ public class ReasoningNode implements NodeAction {
      * load_skill without invalidating the cached system+catalog prefix.
      * Returns {@code null} for an empty set so the caller can skip
      * injection entirely.
+     *
+     * <p>修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——文案改为“已加载且在上下文中仍可见”，与可见历史过滤保持语义一致；代码来源：AI生成
      */
     // Package-private so tests can exercise the format without duplicating it.
     static String renderLoadedSkillsHint(java.util.Set<String> loadedThisRun) {
@@ -1505,7 +1527,9 @@ public class ReasoningNode implements NodeAction {
             return null;
         }
         StringBuilder sb = new StringBuilder(96);
-        sb.append("Skills already loaded this run (available in context, do not re-load): ");
+        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——hint 增加可识别前缀，供 PTL retry 重算时定位并替换失效提示；代码来源：AI生成
+        sb.append(LOADED_SKILLS_HINT_MARKER);
+        sb.append("Skills loaded this run whose SKILL.md is still visible in context (do not re-load): ");
         sb.append(String.join(", ", loadedThisRun.stream()
                 .map(n -> "`" + n + "`")
                 .toList()));

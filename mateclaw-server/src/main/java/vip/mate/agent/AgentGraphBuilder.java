@@ -1841,8 +1841,10 @@ public class AgentGraphBuilder {
     /**
      * Build the per-agent {@link SkillCatalogRenderer}. Captures the agent's
      * bound skills, effective tool allowlist, model window and workspace once;
-     * the returned renderer is invoked each turn with the skills loaded so far
-     * this run so {@code load_skill} pins float to the top of the catalog.
+     * the returned renderer is invoked each turn with the skills whose SKILL.md
+     * body is still visible in provider history, so {@code load_skill} pins and
+     * the 🔒 anchor float with real context rather than stale graph state.
+     * 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——明确 renderer 入参为可见正文集合，调用方负责过滤 state-only pin；代码来源：AI生成
      *
      * <p>agent-4: when any loaded skill declares structured {@code constraints}
      * in its manifest, the rendered catalog gets a trailing anchor note
