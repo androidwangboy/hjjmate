@@ -18,6 +18,28 @@ public class ConversationWindowProperties {
     /** 历史 token 占比达此阈值触发压缩（0-1） */
     private double compactTriggerRatio = 0.75;
 
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：把压缩后目标占比默认值降到触发阈值以下，使该配置真正生效；代码来源：AI生成
+    /**
+     * Post-compaction target as a share of the effective window. Must stay
+     * strictly below {@link #compactTriggerRatio} — values at or above the
+     * trigger ratio are ignored (with a warning) because they cannot leave
+     * the headroom the next reasoning step needs.
+     */
+    private double postCompactionTargetRatio = 0.70;
+
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：新增运行时非历史前缀预留配置，修复窗口预算漏算 RuntimeContext/wiki/技能目录/进度账本等不可裁剪注入；代码来源：AI生成
+    /** Runtime non-history prefix reserve as a share of the effective window. */
+    private double nonHistoryPrefixReserveRatio = 0.05;
+    /** Lower bound for the runtime prefix reserve (tokens). */
+    private int nonHistoryPrefixReserveMinTokens = 256;
+    /** Upper bound for the runtime prefix reserve (tokens). */
+    private int nonHistoryPrefixReserveMaxTokens = 4_000;
+
+    /** Safety reserve as a share of the effective window, clamped to the min/max below. */
+    private double safetyReserveRatio = 0.05;
+    private int safetyReserveMinTokens = 256;
+    private int safetyReserveMaxTokens = 6400;
+
     /** 压缩后保留最近 N 轮对话（user+assistant 算一轮） */
     private int preserveRecentPairs = 5;
 
@@ -35,7 +57,8 @@ public class ConversationWindowProperties {
     /** 摘要 token 预算上限（字数，非 token） */
     private int summaryBudgetCeiling = 3000;
 
-    /** 摘要 token 预算下限（字数） */
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：明确摘要预算下限为 token 且受被压缩内容规模约束；代码来源：AI生成
+    /** Summary budget floor in tokens; effectively capped by the compressed content size. */
     private int summaryBudgetFloor = 500;
 
     /**

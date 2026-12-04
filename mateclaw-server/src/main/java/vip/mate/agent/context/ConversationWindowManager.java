@@ -22,6 +22,7 @@ import vip.mate.memory.spi.MemoryManager;
 import vip.mate.workspace.conversation.ConversationService;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +83,11 @@ public class ConversationWindowManager {
      */
     static final String ANCHOR_PREFIX = "[Original goal]\n";
 
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：新增工具正文指纹函数，用于内存友好的重复输出检测；代码来源：AI生成
+    private static long outputFingerprint(String body) {
+        return (((long) body.hashCode()) << 32) ^ (body.length() & 0xffffffffL);
+    }
+
     // ==================== 序列化截断参数 ====================
 
     private static final int CONTENT_MAX = 6000;
@@ -101,6 +107,10 @@ public class ConversationWindowManager {
     private static final String LOAD_SKILL_TOOL = "load_skill";
     private static final int DEFAULT_SKILL_PIN_MAX_COUNT = 3;
     private static final int DEFAULT_SKILL_PIN_MAX_CHARS = 24_000;
+
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：新增摘要收缩下限，避免最终钳制先丢最新尾部而完整保留冗长摘要；代码来源：AI生成
+    /** Floor kept when shrinking a summary artifact before touching the recent tail. */
+    private static final int MIN_ARTIFACT_KEEP_TOKENS = 160;
 
     /**
      * Tool names whose results must never be compacted into a one-line
@@ -196,6 +206,62 @@ public class ConversationWindowManager {
     /** 每个会话的摘要冷却截止时间 */
     private final ConcurrentHashMap<String, Long> summaryCooldownUntil = new ConcurrentHashMap<>();
 
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：新增摘要状态访问时间与生成锁，修复状态无界增长和同会话重复调用摘要 LLM；代码来源：AI生成
+    /** Last time any summary-related state was touched, used for bounded eviction. */
+    private final ConcurrentHashMap<String, Long> summaryStateTouchedAt = new ConcurrentHashMap<>();
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：per-conversation 锁改为固定条带，避免 TTL 清理删除锁后同会话并发调用摘要 LLM；代码来源：AI生成
+    /** Fixed-size lock stripes — never evicted, so a held lock can't be replaced mid-compaction. */
+    private static final int SUMMARY_LOCK_STRIPES = 64;
+    private final Object[] summaryLockStripes = buildSummaryLockStripes();
+    /** Even when TTL has not elapsed, cap the number of retained conversation states. */
+    private static final int MAX_SUMMARY_STATE_CONVERSATIONS = 512;
+
+    private static Object[] buildSummaryLockStripes() {
+        Object[] stripes = new Object[SUMMARY_LOCK_STRIPES];
+        for (int i = 0; i < stripes.length; i++) {
+            stripes[i] = new Object();
+        }
+        return stripes;
+    }
+
+    private Object summaryLockFor(String conversationId) {
+        int hash = conversationId == null ? 0 : conversationId.hashCode();
+        return summaryLockStripes[(hash & Integer.MAX_VALUE) % SUMMARY_LOCK_STRIPES];
+    }
+
+    private void touchSummaryState(String conversationId) {
+        if (conversationId != null && !conversationId.isEmpty()) {
+            summaryStateTouchedAt.put(conversationId, System.currentTimeMillis());
+        }
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：抽取统一的会话状态移除逻辑，供 TTL 与容量上限清理共用；代码来源：AI生成
+    private void removeSummaryState(String conversationId) {
+        previousSummaries.remove(conversationId);
+        compressionCounts.remove(conversationId);
+        summaryCooldownUntil.remove(conversationId);
+        summaryCache.keySet().removeIf(key -> key.startsWith(conversationId + ":"));
+        summaryStateTouchedAt.remove(conversationId);
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：缓存键改为包可见以便回归测试直接断言内容指纹去重；代码来源：AI生成
+    static String summaryCacheKey(String conversationId, List<Message> oldMessages, int round) {
+        if (oldMessages.isEmpty()) {
+            return conversationId + ":0";
+        }
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：缓存键加入全部消息的内容指纹，避免首尾相同但中间不同的批次误命中旧摘要；代码来源：AI生成
+        int contentHash = 1;
+        for (Message message : oldMessages) {
+            contentHash = 31 * contentHash + extractSummaryText(message).hashCode();
+        }
+        String first = extractSummaryText(oldMessages.get(0));
+        String last = extractSummaryText(oldMessages.get(oldMessages.size() - 1));
+        return conversationId + ":" + oldMessages.size() + ":" + round
+                + ":" + Integer.toHexString(contentHash)
+                + ":" + Integer.toHexString(first.hashCode())
+                + ":" + Integer.toHexString(last.hashCode());
+    }
+
     /** Per-conversation last-PTL-forced-compaction timestamp. The structured
      *  PTL retry path is guarded by {@link #PTL_FORCE_LLM_COOLDOWN_MS} — a
      *  second PTL hit within the cooldown falls straight back to tail-only
@@ -259,6 +325,25 @@ public class ConversationWindowManager {
                 maxInputTokens, chatModel, conversationId, agentId, toolCallbacks, null);
     }
 
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：新增以最终 UserMessage 为输入的重载，把图片附件等媒体 token 计入固定前缀；代码来源：AI生成
+    /**
+     * Budget-aware overload used by the agent initial-state builders. The
+     * message passed here is the exact one that will be appended after
+     * compaction, so media attachments and routing-derived text are charged
+     * to the fixed prefix instead of being silently dropped from the budget.
+     */
+    public List<Message> fitToWindow(List<Message> messages, String systemPrompt,
+                                     UserMessage currentUser,
+                                     Integer maxInputTokens, ChatModel chatModel,
+                                     String conversationId, Long agentId,
+                                     java.util.Collection<ToolCallback> toolCallbacks,
+                                     String workspaceBasePath) {
+        return fitToWindowCore(messages, systemPrompt,
+                currentUser == null ? "" : currentUser.getText(),
+                maxInputTokens, chatModel, conversationId, agentId, toolCallbacks,
+                workspaceBasePath, TokenEstimator.estimateMediaTokens(currentUser), new TokenCounts());
+    }
+
     /**
      * Most comprehensive overload — adds {@code workspaceBasePath} so the
      * pre-pass that prunes old tool results can route oversized bodies to
@@ -276,83 +361,140 @@ public class ConversationWindowManager {
                                      String conversationId, Long agentId,
                                      java.util.Collection<ToolCallback> toolCallbacks,
                                      String workspaceBasePath) {
+        return fitToWindowCore(messages, systemPrompt, currentUserMessage,
+                maxInputTokens, chatModel, conversationId, agentId, toolCallbacks,
+                workspaceBasePath, 0, new TokenCounts());
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：统一核心入口，承接媒体 token 与本次调用内的 token 估算缓存；代码来源：AI生成
+    private List<Message> fitToWindowCore(List<Message> messages, String systemPrompt,
+                                          String currentUserMessage,
+                                          Integer maxInputTokens, ChatModel chatModel,
+                                          String conversationId, Long agentId,
+                                          java.util.Collection<ToolCallback> toolCallbacks,
+                                          String workspaceBasePath,
+                                          int currentExtraTokens, TokenCounts counts) {
+        int defaultMax = properties != null ? properties.getDefaultMaxInputTokens() : 0;
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：conversationId 为 null 时统一归一化，避免 ConcurrentHashMap 键为 null 抛 NPE；代码来源：AI生成
+        String convId = normalizeConversationId(conversationId);
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：TTL 清理改为每次窗口适配都执行，避免压缩过一次的会话状态永久驻留；代码来源：AI生成
+        evictExpiredEntries();
+
+        int effectiveMax = (maxInputTokens != null && maxInputTokens > 0) ? maxInputTokens : defaultMax;
+        // Small windows compact later (higher trigger ratio): summarizing at
+        // 75% of an 8k window throws away room it cannot afford to lose.
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：配置对象允许为 null（测试直接构造），读取触发比时补默认值；代码来源：AI生成
+        double configuredRatio = properties != null ? properties.getCompactTriggerRatio() : 0.75;
+        double triggerRatio = prefixBudgetPlanner != null
+                ? prefixBudgetPlanner.compactTriggerRatioFor(effectiveMax, configuredRatio)
+                : configuredRatio;
+        int triggerThreshold = (int) (effectiveMax * triggerRatio);
+
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：system/current 统一按“消息”口径计费并纳入媒体 token，历史估算走本次调用的缓存；代码来源：AI生成
+        int systemTokens = TokenEstimator.estimateTokens(systemPrompt) + TokenEstimator.PER_MESSAGE_OVERHEAD;
+        int currentMsgTokens = TokenEstimator.estimateTokens(currentUserMessage)
+                + TokenEstimator.PER_MESSAGE_OVERHEAD + currentExtraTokens;
+        int toolsTokens = TokenEstimator.estimateToolsTokens(toolCallbacks);
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：把运行时注入的不可裁剪前缀（RuntimeContext/wiki/技能目录/进度账本等）计入固定前缀，修复预算低估；代码来源：AI生成
+        int prefixReserveTokens = estimateRuntimePrefixReserveTokens(effectiveMax, systemTokens, toolsTokens);
+
         if (messages == null || messages.isEmpty()) {
             // Still surface an occupancy snapshot for the very first turn so
             // the chat panel shows context usage from message one on.
-            int firstTurnMax = (maxInputTokens != null && maxInputTokens > 0)
-                    ? maxInputTokens : properties.getDefaultMaxInputTokens();
-            broadcastContextUsage(conversationId, firstTurnMax,
-                    TokenEstimator.estimateTokens(systemPrompt),
-                    TokenEstimator.estimateTokens(currentUserMessage) + TokenEstimator.PER_MESSAGE_OVERHEAD,
-                    0,
-                    TokenEstimator.estimateToolsTokens(toolCallbacks),
-                    false);
+            int firstTurnTotal = systemTokens + currentMsgTokens + toolsTokens + prefixReserveTokens;
+            broadcastContextUsage(convId, effectiveMax, systemTokens, currentMsgTokens,
+                    0, toolsTokens, prefixReserveTokens, false);
+            // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：首轮固定前缀自身超窗时没有历史可压，显式发出诊断事件并统一返回空列表；代码来源：AI生成
+            if (effectiveMax > 0 && firstTurnTotal > effectiveMax) {
+                log.warn("[ConversationWindow] First turn fixed prefix {} exceeds window {} (system={}, current={}, tools={}, reserve={}), conv={}",
+                        firstTurnTotal, effectiveMax, systemTokens, currentMsgTokens, toolsTokens,
+                        prefixReserveTokens, convId);
+                broadcastCompactStatus(convId, "skipped", Map.of(
+                        "reason", "first_turn_overflow",
+                        "window", effectiveMax,
+                        "fixedTokens", firstTurnTotal));
+            }
+            return messages == null ? List.of() : messages;
+        }
+
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：窗口未知（0/未配置）时不能再按 0 预算清空全部历史，改为原样返回；代码来源：AI生成
+        if (effectiveMax <= 0) {
+            log.warn("[ConversationWindow] Effective window unknown (maxInputTokens={}, default={}); skipping window fit, conv={}",
+                    maxInputTokens, defaultMax, convId);
             return messages;
         }
+
         long spillsAtEntry = (toolResultStorage != null) ? toolResultStorage.getSpillCount() : 0L;
 
-        messages = pruneOldToolResultsForModelInput(messages, conversationId, workspaceBasePath);
-
-        int effectiveMax = (maxInputTokens != null && maxInputTokens > 0)
-                ? maxInputTokens : properties.getDefaultMaxInputTokens();
-        // Small windows compact later (higher trigger ratio): summarizing at
-        // 75% of an 8k window throws away room it cannot afford to lose.
-        double triggerRatio = prefixBudgetPlanner != null
-                ? prefixBudgetPlanner.compactTriggerRatioFor(effectiveMax, properties.getCompactTriggerRatio())
-                : properties.getCompactTriggerRatio();
-        int triggerThreshold = (int) (effectiveMax * triggerRatio);
-
-        int systemTokens = TokenEstimator.estimateTokens(systemPrompt);
-        int currentMsgTokens = TokenEstimator.estimateTokens(currentUserMessage) + TokenEstimator.PER_MESSAGE_OVERHEAD;
-        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：历史 token 广播改用 provider 可见口径，工具响应正文纳入压缩前后统计；代码来源：AI生成
-        int historyTokens = TokenEstimator.estimatePromptTokens(messages);
-        int toolsTokens = TokenEstimator.estimateToolsTokens(toolCallbacks);
-        int totalTokens = systemTokens + currentMsgTokens + historyTokens + toolsTokens;
-
-        broadcastContextUsage(conversationId, effectiveMax, systemTokens, currentMsgTokens,
-                historyTokens, toolsTokens, totalTokens > triggerThreshold);
-
-        if (totalTokens <= triggerThreshold) {
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：先按原始正文判断阈值，只有确实需要压缩时才做落盘/去重预裁剪，避免短会话产生无谓副作用；代码来源：AI生成
+        int rawHistoryTokens = counts.of(messages);
+        int rawTotalTokens = systemTokens + currentMsgTokens + rawHistoryTokens + toolsTokens + prefixReserveTokens;
+        if (rawTotalTokens <= triggerThreshold) {
+            // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：低于阈值时仍广播一次 usage，保持首轮与后续轮次的 UI 行为一致；代码来源：AI生成
+            broadcastContextUsage(convId, effectiveMax, systemTokens, currentMsgTokens,
+                    rawHistoryTokens, toolsTokens, prefixReserveTokens, false);
             return messages;
         }
 
-        log.info("[ConversationWindow] 超阈值: {} tokens (system={}, current={}, history={}, tools={}) > {} 触发阈值 (max={}), conv={}",
-                totalTokens, systemTokens, currentMsgTokens, historyTokens, toolsTokens,
-                triggerThreshold, effectiveMax, conversationId);
+        messages = pruneOldToolResultsForModelInput(messages, convId, workspaceBasePath);
+        int historyTokens = counts.of(messages);
+        int totalTokens = systemTokens + currentMsgTokens + historyTokens + toolsTokens + prefixReserveTokens;
 
-        evictExpiredEntries();
+        log.info("[ConversationWindow] 超阈值: {} tokens (system={}, current={}, history={}, tools={}, reserve={}) > {} 触发阈值 (max={}), conv={}",
+                totalTokens, systemTokens, currentMsgTokens, historyTokens, toolsTokens, prefixReserveTokens,
+                triggerThreshold, effectiveMax, convId);
 
-        // 修改人:祝奔；时间：2026-12-03T10:17:37.647Z；修改原因/内容：历史预算改为剩余窗口计算，取消 50% 封顶，避免固定前缀较大时压缩后仍超窗；代码来源：AI生成
-        int safetyReserve = (int) (effectiveMax * 0.05);
-        int fixedTokens = systemTokens + currentMsgTokens + toolsTokens;
-        int historyBudget = computeHistoryBudget(effectiveMax, fixedTokens, safetyReserve);
-        log.info("[ConversationWindow] History budget: window={}, fixed={}, safety={}, historyBudget={}, conv={}",
-                effectiveMax, fixedTokens, safetyReserve, historyBudget, conversationId);
+        if (totalTokens <= triggerThreshold) {
+            broadcastContextUsage(convId, effectiveMax, systemTokens, currentMsgTokens,
+                    historyTokens, toolsTokens, prefixReserveTokens, false);
+            return messages;
+        }
+        broadcastContextUsage(convId, effectiveMax, systemTokens, currentMsgTokens,
+                historyTokens, toolsTokens, prefixReserveTokens, true);
+
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：预算目标改用独立的压缩后占比，安全余量按窗口自适应，避免压缩后立刻再次触发；代码来源：AI生成
+        int safetyReserve = computeSafetyReserve(effectiveMax);
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：固定前缀纳入运行时预留，避免历史预算偏大；代码来源：AI生成
+        int fixedTokens = systemTokens + currentMsgTokens + toolsTokens + prefixReserveTokens;
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：压缩后目标占比低于触发阈值时才生效，高于阈值时显式告警并回退到阈值；代码来源：AI生成
+        int targetWindow = effectivePostCompactionTargetWindow(effectiveMax, triggerThreshold);
+        int historyBudget = computeHistoryBudget(targetWindow, fixedTokens, safetyReserve);
+        log.info("[ConversationWindow] History budget: window={}, target={}, fixed={}, safety={}, historyBudget={}, conv={}",
+                effectiveMax, targetWindow, fixedTokens, safetyReserve, historyBudget, convId);
         if (historyBudget <= 0) {
+            // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：预算为 0 时直接丢弃历史，避免无谓的摘要 LLM 调用和仍然超窗的结果；代码来源：AI生成
             log.warn("[ConversationWindow] Fixed prefix ({}) + safety ({}) leaves no history budget in window {}; "
-                            + "apply tool disclosure or increase model window, conv={}",
-                    fixedTokens, safetyReserve, effectiveMax, conversationId);
+                            + "dropping all history and skipping summary LLM, conv={}",
+                    fixedTokens, safetyReserve, effectiveMax, convId);
+            broadcastCompactStatus(convId, "skipped", Map.of(
+                    "reason", "no_history_budget",
+                    "fixedTokens", fixedTokens,
+                    "safetyReserve", safetyReserve,
+                    "window", effectiveMax));
+            broadcastContextUsage(convId, effectiveMax, systemTokens, currentMsgTokens,
+                    0, toolsTokens, prefixReserveTokens, true);
+            return List.of();
         }
 
         // 尾部保护 token 预算：阈值的 20%
         int tailTokenBudget = (int) (triggerThreshold * 0.20);
 
         List<Message> compacted = compactMessages(messages, historyBudget, tailTokenBudget, chatModel,
-                conversationId, agentId, totalTokens, spillsAtEntry, "token_threshold",
-                workspaceBasePath);
+                convId, agentId, totalTokens, spillsAtEntry, "token_threshold",
+                workspaceBasePath, counts);
         // Re-broadcast so the occupancy gauge falls immediately after
         // compaction instead of waiting for the next window-fit pass.
         // 修改人:祝奔；时间：2026-12-03T10:17:37.647Z；修改原因/内容：压缩后增加最终预算钳制并让 willCompact 反映真实溢出；代码来源：AI生成
-        compacted = enforcePostCompactionBudget(compacted, historyBudget, conversationId, workspaceBasePath);
-        int compactedHistoryTokens = TokenEstimator.estimatePromptTokens(compacted);
+        compacted = enforcePostCompactionBudget(compacted, historyBudget, convId, workspaceBasePath, counts);
+        int compactedHistoryTokens = counts.of(compacted);
         int postTotalTokens = fixedTokens + compactedHistoryTokens;
         boolean stillOverWindow = postTotalTokens > effectiveMax;
         if (stillOverWindow) {
             log.warn("[ConversationWindow] Post-compaction still over window: total={} > window={}, fixed={}, history={}, conv={}",
-                    postTotalTokens, effectiveMax, fixedTokens, compactedHistoryTokens, conversationId);
+                    postTotalTokens, effectiveMax, fixedTokens, compactedHistoryTokens, convId);
         }
-        broadcastContextUsage(conversationId, effectiveMax, systemTokens, currentMsgTokens,
-                              compactedHistoryTokens, toolsTokens, stillOverWindow);
+        broadcastContextUsage(convId, effectiveMax, systemTokens, currentMsgTokens,
+                              compactedHistoryTokens, toolsTokens, prefixReserveTokens, stillOverWindow);
         return compacted;
     }
 
@@ -365,27 +507,145 @@ public class ConversationWindowManager {
         return Math.max(0, budget);
     }
 
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：安全余量按窗口自适应并夹在配置上下界之间；代码来源：AI生成
+    int computeSafetyReserve(int effectiveMax) {
+        if (properties == null || effectiveMax <= 0) {
+            return 0;
+        }
+        int reserve = (int) (effectiveMax * properties.getSafetyReserveRatio());
+        return Math.max(properties.getSafetyReserveMinTokens(),
+                Math.min(reserve, properties.getSafetyReserveMaxTokens()));
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：压缩后目标窗口独立于触发阈值，确保压缩完成留有确定 headroom；代码来源：AI生成
+    int postCompactionTargetWindow(int effectiveMax) {
+        if (properties == null || effectiveMax <= 0) {
+            return effectiveMax;
+        }
+        double ratio = properties.getPostCompactionTargetRatio();
+        return (ratio > 0 && ratio <= 1) ? (int) (effectiveMax * ratio) : effectiveMax;
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：新增生效目标窗口计算，目标占比必须低于触发阈值，否则静默失效；代码来源：AI生成
+    int effectivePostCompactionTargetWindow(int effectiveMax, int triggerThreshold) {
+        if (effectiveMax <= 0) {
+            return 0;
+        }
+        int configuredTarget = postCompactionTargetWindow(effectiveMax);
+        if (configuredTarget >= effectiveMax) {
+            return triggerThreshold;
+        }
+        if (configuredTarget >= triggerThreshold) {
+            log.warn("[ConversationWindow] postCompactionTargetRatio target {} >= trigger {}; the configured ratio "
+                            + "cannot take effect, falling back to trigger threshold",
+                    configuredTarget, triggerThreshold);
+            return triggerThreshold;
+        }
+        return configuredTarget;
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：新增运行时非历史前缀预留估算，供 L1 预算与 L2 循环预算共用同一口径；代码来源：AI生成
+    /**
+     * Estimate the tokens consumed by prompt blocks that are injected at
+     * runtime and cannot be compacted away (RuntimeContext, wiki, skill
+     * catalog, progress ledger, notifications). Kept bounded by config and
+     * by {@link PrefixBudgetPlanner}'s injection budget when budgeting is on.
+     */
+    public int estimateRuntimePrefixReserveTokens(int effectiveMax, int systemTokens, int toolsTokens) {
+        if (properties == null || effectiveMax <= 0) {
+            return 0;
+        }
+        int ratioReserve = (int) (effectiveMax * Math.max(0d, properties.getNonHistoryPrefixReserveRatio()));
+        int reserve = Math.max(properties.getNonHistoryPrefixReserveMinTokens(),
+                Math.min(ratioReserve, properties.getNonHistoryPrefixReserveMaxTokens()));
+        if (prefixBudgetPlanner == null) {
+            return reserve;
+        }
+        try {
+            PrefixBudgetPlan plan = prefixBudgetPlanner.plan(effectiveMax, systemTokens, toolsTokens);
+            if (plan == null || !plan.enabled() || plan.injectionBudgetTokens() <= 0
+                    || plan.injectionBudgetTokens() == Integer.MAX_VALUE) {
+                return reserve;
+            }
+            return Math.min(reserve, plan.injectionBudgetTokens());
+        } catch (Exception e) {
+            log.debug("[ConversationWindow] prefix reserve estimate failed: {}", e.getMessage());
+            return reserve;
+        }
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：新增会话 ID 归一化，避免 null 键进入并发 Map；代码来源：AI生成
+    private static String normalizeConversationId(String conversationId) {
+        return (conversationId == null || conversationId.isBlank()) ? "anonymous" : conversationId;
+    }
+
+    /** Compaction-produced messages must survive deterministic clamping whenever possible. */
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：识别摘要/锚点/技能驱逐标记，避免最终钳制先删掉刚生成的摘要；代码来源：AI生成
+    private static boolean isCompactionArtifact(Message message) {
+        if (message == null) {
+            return false;
+        }
+        String text = message.getText();
+        return text != null && (text.startsWith(SUMMARY_PREFIX)
+                || text.startsWith(ANCHOR_PREFIX)
+                || text.startsWith(LoadedSkillHistoryResolver.EVICTED_MARKER_PREFIX));
+    }
+
     /**
      * Last-resort deterministic reduction after the normal compaction pipeline.
      * Order matters: spill preserves recoverability, hard clear is lossy but
-     * local, head trimming removes whole turns, and text truncation only ever
-     * touches the final plain-text message when a single body is still huge.
+     * local, then the oldest preserved-tail message is dropped, the summary
+     * body is shrunk, and only as a final resort are compaction artifacts
+     * removed. Dropping from the head (the previous behavior) deleted the
+     * freshly generated summary before touching the large tail that caused
+     * the overflow in the first place.
      */
-    // 修改人:祝奔；时间：2026-12-03T10:17:37.647Z；修改原因/内容：压缩后按剩余预算做最终钳制，确保 context_usage 不再虚报可容纳的历史；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：新增摘要优先收缩逻辑，钳制时先缩摘要再动最新尾部；代码来源：AI生成
+    /**
+     * Shrink compaction artifacts down to {@code floorTokens} before any
+     * recent (non-artifact) message is dropped. Returns the updated token
+     * total so callers can continue the budget loop without a full rescan.
+     */
+    private int shrinkArtifactsToFloor(List<Message> result, int historyBudget, TokenCounts counts) {
+        int tokens = counts.of(result);
+        for (int i = 0; i < result.size() && tokens > historyBudget; i++) {
+            Message message = result.get(i);
+            if (!isCompactionArtifact(message)) {
+                continue;
+            }
+            int others = tokens - counts.of(message);
+            int allowance = Math.max(MIN_ARTIFACT_KEEP_TOKENS, historyBudget - others);
+            Message shortened = truncateMessageTextToBudget(message, allowance);
+            if (shortened != null && shortened != message) {
+                result.set(i, shortened);
+                tokens = counts.of(result);
+            }
+        }
+        return tokens;
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：压缩后按剩余预算做最终钳制，并保护摘要与原始目标锚点不被优先删除；代码来源：AI生成
     List<Message> enforcePostCompactionBudget(List<Message> messages, int historyBudget,
                                               String conversationId, String workspaceBasePath) {
+        return enforcePostCompactionBudget(messages, historyBudget, conversationId,
+                workspaceBasePath, new TokenCounts());
+    }
+
+    private List<Message> enforcePostCompactionBudget(List<Message> messages, int historyBudget,
+                                                      String conversationId, String workspaceBasePath,
+                                                      TokenCounts counts) {
         if (messages == null || messages.isEmpty()) {
             return messages == null ? List.of() : messages;
         }
 
         List<Message> result = new ArrayList<>(messages);
-        int tokens = TokenEstimator.estimatePromptTokens(result);
+        int tokens = counts.of(result);
         if (tokens <= historyBudget) {
             return result;
         }
 
         int spilled = spillEvictToolResults(result, conversationId, workspaceBasePath);
-        tokens = TokenEstimator.estimatePromptTokens(result);
+        tokens = counts.of(result);
         if (tokens <= historyBudget) {
             log.info("[ConversationWindow] Post-compaction spill brought history to {} <= {} (spilled={})",
                     tokens, historyBudget, spilled);
@@ -393,25 +653,58 @@ public class ConversationWindowManager {
         }
 
         int cleared = hardClearToolResults(result);
-        tokens = TokenEstimator.estimatePromptTokens(result);
+        tokens = counts.of(result);
         if (tokens <= historyBudget) {
             log.info("[ConversationWindow] Post-compaction hard clear brought history to {} <= {} (cleared={})",
                     tokens, historyBudget, cleared);
             return result;
         }
 
-        while (tokens > historyBudget && !result.isEmpty()) {
-            result.remove(0);
-            ToolPairSanitizer.removeOrphans(result);
-            tokens = TokenEstimator.estimatePromptTokens(result);
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：先把冗长摘要收缩到下限，再决定是否丢最新尾部消息；代码来源：AI生成
+        tokens = shrinkArtifactsToFloor(result, historyBudget, counts);
+        if (tokens <= historyBudget) {
+            log.info("[ConversationWindow] Post-compaction artifact shrink brought history to {} <= {}",
+                    tokens, historyBudget);
+            return result;
         }
 
-        if (!result.isEmpty() && tokens > historyBudget) {
-            Message shortened = truncateMessageTextToBudget(result.get(0), historyBudget);
-            if (shortened != null && shortened != result.get(0)) {
-                result.set(0, shortened);
-                tokens = TokenEstimator.estimatePromptTokens(result);
+        // Drop the oldest non-artifact message first — that is the front of
+        // the protected tail, not the summary we just paid an LLM to create.
+        while (tokens > historyBudget) {
+            int victim = -1;
+            for (int i = 0; i < result.size(); i++) {
+                if (!isCompactionArtifact(result.get(i))) {
+                    victim = i;
+                    break;
+                }
             }
+            if (victim < 0) {
+                break;
+            }
+            result.remove(victim);
+            ToolPairSanitizer.removeOrphans(result);
+            tokens = counts.of(result);
+        }
+
+        // Shrink artifact bodies before dropping the artifacts themselves.
+        for (int i = 0; i < result.size() && tokens > historyBudget; i++) {
+            if (!isCompactionArtifact(result.get(i))) {
+                continue;
+            }
+            int others = tokens - counts.of(result.get(i));
+            Message shortened = truncateMessageTextToBudget(result.get(i),
+                    Math.max(0, historyBudget - others));
+            if (shortened != null && shortened != result.get(i)) {
+                result.set(i, shortened);
+                tokens = counts.of(result);
+            }
+        }
+
+        // Final resort: drop artifacts from the end so the summary survives
+        // longer than the anchor and the skill-eviction marker.
+        while (tokens > historyBudget && !result.isEmpty()) {
+            result.remove(result.size() - 1);
+            tokens = counts.of(result);
         }
 
         if (tokens > historyBudget) {
@@ -422,6 +715,27 @@ public class ConversationWindowManager {
                     tokens, historyBudget);
         }
         return result;
+    }
+
+    /** Per-call token memo so the same message is never re-scanned 5+ times. */
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：增加单次窗口适配内的 token 估算缓存，消除重复全量扫描；代码来源：AI生成
+    private static final class TokenCounts {
+        private final Map<Message, Integer> byMessage = new IdentityHashMap<>();
+
+        int of(List<Message> messages) {
+            if (messages == null || messages.isEmpty()) {
+                return 0;
+            }
+            int total = 0;
+            for (Message message : messages) {
+                total += of(message);
+            }
+            return total;
+        }
+
+        int of(Message message) {
+            return message == null ? 0 : byMessage.computeIfAbsent(message, TokenEstimator::estimatePromptTokens);
+        }
     }
 
     /** Truncate the first plain-text message when it alone exceeds the history budget. */
@@ -482,16 +796,18 @@ public class ConversationWindowManager {
      * completes so the gauge falls back. Silent no-op when no tracker is
      * wired or the window size is unknown.
      */
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：usage 事件纳入运行时前缀预留，避免 UI 显示的占用低于真实请求；代码来源：AI生成
     private void broadcastContextUsage(String conversationId, int windowTokens,
                                        int systemTokens, int currentTokens,
                                        int historyTokens, int toolsTokens,
+                                       int prefixReserveTokens,
                                        boolean willCompact) {
         if (streamTracker == null || conversationId == null || conversationId.isEmpty()
                 || windowTokens <= 0) {
             return;
         }
         try {
-            int usedTokens = systemTokens + currentTokens + historyTokens + toolsTokens;
+            int usedTokens = systemTokens + currentTokens + historyTokens + toolsTokens + prefixReserveTokens;
             Map<String, Object> payload = new java.util.LinkedHashMap<>();
             payload.put("windowTokens", windowTokens);
             payload.put("usedTokens", usedTokens);
@@ -499,6 +815,7 @@ public class ConversationWindowManager {
             payload.put("currentTokens", currentTokens);
             payload.put("historyTokens", historyTokens);
             payload.put("toolsTokens", toolsTokens);
+            payload.put("prefixReserveTokens", prefixReserveTokens);
             payload.put("ratio", windowTokens > 0 ? (double) usedTokens / windowTokens : 0d);
             payload.put("willCompact", willCompact);
             payload.put("timestamp", System.currentTimeMillis());
@@ -529,6 +846,19 @@ public class ConversationWindowManager {
                                           String conversationId, Long agentId,
                                           int preTokens, long spillsAtEntry,
                                           String trigger, String workspaceBasePath) {
+        return compactMessages(messages, historyBudget, tailTokenBudget, chatModel,
+                conversationId, agentId, preTokens, spillsAtEntry, trigger,
+                workspaceBasePath, new TokenCounts());
+    }
+
+    private List<Message> compactMessages(List<Message> messages, int historyBudget,
+                                          int tailTokenBudget, ChatModel chatModel,
+                                          String conversationId, Long agentId,
+                                          int preTokens, long spillsAtEntry,
+                                          String trigger, String workspaceBasePath,
+                                          TokenCounts counts) {
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：PTL 等入口可能传 null 会话 ID，统一归一化避免摘要状态 Map 抛 NPE；代码来源：AI生成
+        conversationId = normalizeConversationId(conversationId);
         // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：压缩各阶段预算与 compact_status 改用 provider 可见 token 口径，工具响应正文裁剪后可见下降；代码来源：AI生成
         broadcastCompactStatus(conversationId, "start", Map.of(
                 "preTokens", preTokens,
@@ -537,8 +867,9 @@ public class ConversationWindowManager {
         ));
 
         // 动态计算尾部保护边界（替代固定 preserveRecentPairs）
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：尾部保护同时受历史预算约束，避免固定 10 条在小窗口下独占全部预算；代码来源：AI生成
         int headEnd = 0; // 头部保护：暂不保护（system prompt 已在外部计算）
-        int tailStart = findTailBoundary(messages, headEnd, tailTokenBudget);
+        int tailStart = findTailBoundary(messages, headEnd, tailTokenBudget, historyBudget);
 
         if (tailStart <= headEnd) {
             log.debug("[ConversationWindow] 消息数不足以拆分，跳过压缩");
@@ -568,41 +899,11 @@ public class ConversationWindowManager {
 
         List<Message> oldMessages = new ArrayList<>(messages.subList(headEnd, tailStart));
         List<Message> recentMessages = messages.subList(tailStart, messages.size());
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：skill pin 集合在一次压缩内只计算一次并传给各阶段，避免六次全量扫描；代码来源：AI生成
+        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(oldMessages);
 
-        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——在任何有损清理前先把预算外 SKILL.md 落到磁盘，保证后续占位符可恢复；代码来源：AI生成
-        int skillSpills = spillEvictToolResults(oldMessages, conversationId, workspaceBasePath);
-        if (skillSpills > 0) {
-            log.info("[ConversationWindow] Pre-compaction skill spill: {} load_skill result(s) preserved on disk",
-                    skillSpills);
-        }
-
-        // ═══ Phase 1: Soft Trim — 裁剪旧工具结果 ═══
-        int softTrimmed = softTrimToolResults(oldMessages);
-        if (softTrimmed > 0) {
-            int afterTrimTokens = TokenEstimator.estimatePromptTokens(oldMessages) + TokenEstimator.estimatePromptTokens(recentMessages);
-            log.info("[ConversationWindow] Phase 1 Soft trim: {} tool results trimmed, tokens={}, budget={}",
-                    softTrimmed, afterTrimTokens, historyBudget);
-            if (afterTrimTokens <= historyBudget) {
-                List<Message> result = new ArrayList<>(oldMessages);
-                result.addAll(recentMessages);
-                return result;
-            }
-        }
-
-        // ═══ Phase 2: Hard Clear — 替换所有旧工具结果为占位符 ═══
-        int hardCleared = hardClearToolResults(oldMessages);
-        if (hardCleared > 0) {
-            int afterClearTokens = TokenEstimator.estimatePromptTokens(oldMessages) + TokenEstimator.estimatePromptTokens(recentMessages);
-            log.info("[ConversationWindow] Phase 2 Hard clear: {} replaced, tokens={}, budget={}",
-                    hardCleared, afterClearTokens, historyBudget);
-            if (afterClearTokens <= historyBudget) {
-                List<Message> result = new ArrayList<>(oldMessages);
-                result.addAll(recentMessages);
-                return result;
-            }
-        }
-
-        // ═══ Phase 2.5: MemoryProvider 钩子 — 压缩前提取关键信息 ═══
+        // ═══ Phase 0: MemoryProvider 钩子 — 在任何有损处理前提取关键信息 ═══
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：钩子原先在软裁剪/硬清理之后才执行，只能看到被清空的正文；代码来源：AI生成
         String memoryExtraContext = "";
         if (agentId != null && memoryManager != null) {
             try {
@@ -616,20 +917,22 @@ public class ConversationWindowManager {
             }
         }
 
-        // ═══ Phase 2.7: Move 4 — Lossless spill evict ═══
-        // Before paying the LLM-summary cost (lossy + tokens + latency),
-        // try to bring oldMessages under budget by spilling remaining
-        // oversized tool results to disk. Each spilled result becomes a
-        // compact spill-marker (preview + on-disk path), recoverable via
-        // read_file. Exempt tools and already-spilled markers are skipped.
-        // If this phase lands the token count under historyBudget, the
-        // LLM summary is skipped entirely — the eviction is lossless.
-        if (toolResultStorage != null && workspaceBasePath != null) {
-            int spilled = spillEvictToolResults(oldMessages, conversationId, workspaceBasePath);
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：前置 spill 只处理预算外 SKILL.md，普通工具结果留给无损阶段，修复原地重复调用使该阶段恒为空转的问题；代码来源：AI生成
+        int skillSpills = spillEvictToolResults(oldMessages, conversationId, workspaceBasePath,
+                true, pinnedSkillIds);
+        if (skillSpills > 0) {
+            log.info("[ConversationWindow] Pre-compaction skill spill: {} load_skill result(s) preserved on disk",
+                    skillSpills);
+        }
+
+        // ═══ Phase 1.5: Lossless spill evict — 在有损裁剪前尽量无损落盘 ═══
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：把无损 spill 提到软裁剪之前，否则大正文会先被裁成 400 字符而失去可恢复性；代码来源：AI生成
+        if (toolResultStorage != null) {
+            int spilled = spillEvictToolResults(oldMessages, conversationId, workspaceBasePath,
+                    false, pinnedSkillIds);
             if (spilled > 0) {
-                int afterSpillTokens = TokenEstimator.estimatePromptTokens(oldMessages)
-                        + TokenEstimator.estimatePromptTokens(recentMessages);
-                log.info("[ConversationWindow] Phase 2.7 Spill evict: {} results spilled, tokens={}, budget={}",
+                int afterSpillTokens = counts.of(oldMessages) + counts.of(recentMessages);
+                log.info("[ConversationWindow] Phase 1.5 Spill evict: {} results spilled, tokens={}, budget={}",
                         spilled, afterSpillTokens, historyBudget);
                 if (afterSpillTokens <= historyBudget) {
                     List<Message> result = new ArrayList<>(oldMessages);
@@ -646,14 +949,37 @@ public class ConversationWindowManager {
             }
         }
 
+        // ═══ Phase 1: Soft Trim — 裁剪旧工具结果 ═══
+        int softTrimmed = softTrimToolResults(oldMessages, pinnedSkillIds);
+        if (softTrimmed > 0) {
+            int afterTrimTokens = counts.of(oldMessages) + counts.of(recentMessages);
+            log.info("[ConversationWindow] Phase 1 Soft trim: {} tool results trimmed, tokens={}, budget={}",
+                    softTrimmed, afterTrimTokens, historyBudget);
+            if (afterTrimTokens <= historyBudget) {
+                List<Message> result = new ArrayList<>(oldMessages);
+                result.addAll(recentMessages);
+                return result;
+            }
+        }
+
+        // ═══ Phase 2: Hard Clear — 替换所有旧工具结果为占位符 ═══
+        int hardCleared = hardClearToolResults(oldMessages, pinnedSkillIds);
+        if (hardCleared > 0) {
+            int afterClearTokens = counts.of(oldMessages) + counts.of(recentMessages);
+            log.info("[ConversationWindow] Phase 2 Hard clear: {} replaced, tokens={}, budget={}",
+                    hardCleared, afterClearTokens, historyBudget);
+            if (afterClearTokens <= historyBudget) {
+                List<Message> result = new ArrayList<>(oldMessages);
+                result.addAll(recentMessages);
+                return result;
+            }
+        }
+
         // ═══ Phase 3: Pre-Prune + LLM 结构化摘要 ═══
 
         // Pre-prune：在喂给摘要 LLM 前清理旧消息中的工具输出
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：Phase 2 已把工具输出变成短占位符，重复的 pre-prune 恒为空转，移除该调用；代码来源：AI生成
         List<Message> forSummary = new ArrayList<>(oldMessages);
-        int prePruned = prePruneForSummary(forSummary);
-        if (prePruned > 0) {
-            log.info("[ConversationWindow] Phase 3 Pre-prune: {} tool results cleared before summarization", prePruned);
-        }
 
         // 计算动态摘要预算
         int summaryBudget = computeSummaryBudget(forSummary);
@@ -663,23 +989,32 @@ public class ConversationWindowManager {
                 "summaryBudget", summaryBudget
         ));
 
-        // 检查缓存
-        String cacheKey = conversationId + ":" + oldMessages.size();
-        CachedSummary cached = summaryCache.get(cacheKey);
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：缓存键加入内容指纹与压缩轮次，避免不同内容但相同消息数命中陈旧摘要；并用 per-conversation 锁消除重复 LLM 调用；代码来源：AI生成
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：改用固定条带锁，避免清理删除锁对象后出现同会话并发摘要；轮次与缓存键移入锁内，防止并发读取到过期轮次；代码来源：AI生成
+        Object lock = summaryLockFor(conversationId);
         String summary;
         boolean fromCache = false;
-
-        if (cached != null && !cached.isExpired(CACHE_TTL_MS)) {
-            summary = cached.summary();
-            fromCache = true;
-            log.debug("[ConversationWindow] 命中摘要缓存, conv={}", conversationId);
-        } else {
-            summary = generateSummary(forSummary, chatModel, conversationId, summaryBudget, memoryExtraContext);
-            if (summary != null) {
-                summaryCache.put(cacheKey, new CachedSummary(summary, System.currentTimeMillis()));
-                int count = compressionCounts.merge(conversationId, 1, Integer::sum);
-                log.info("[ConversationWindow] 生成结构化摘要 ({} 字符, 第 {} 次压缩), 压缩 {} 条旧消息, conv={}",
-                        summary.length(), count, oldMessages.size(), conversationId);
+        synchronized (lock) {
+            int round = compressionCounts.getOrDefault(conversationId, 0);
+            String cacheKey = summaryCacheKey(conversationId, oldMessages, round);
+            CachedSummary cached = summaryCache.get(cacheKey);
+            if (cached != null && !cached.isExpired(CACHE_TTL_MS)) {
+                summary = cached.summary();
+                fromCache = true;
+                // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：缓存命中也推进轮次并刷新迭代摘要，避免后续压缩永远命中同一份旧摘要；代码来源：AI生成
+                previousSummaries.put(conversationId, summary);
+                compressionCounts.merge(conversationId, 1, Integer::sum);
+                log.debug("[ConversationWindow] 命中摘要缓存, conv={}", conversationId);
+                touchSummaryState(conversationId);
+            } else {
+                summary = generateSummary(forSummary, chatModel, conversationId, summaryBudget, memoryExtraContext);
+                if (summary != null) {
+                    summaryCache.put(cacheKey, new CachedSummary(summary, System.currentTimeMillis()));
+                    int count = compressionCounts.merge(conversationId, 1, Integer::sum);
+                    log.info("[ConversationWindow] 生成结构化摘要 ({} 字符, 第 {} 次压缩), 压缩 {} 条旧消息, conv={}",
+                            summary.length(), count, oldMessages.size(), conversationId);
+                }
+                touchSummaryState(conversationId);
             }
         }
 
@@ -699,9 +1034,11 @@ public class ConversationWindowManager {
                 anchored = true;
             }
         } else if (!oldMessages.isEmpty()) {
+            // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：降级保留末尾旧消息时清理孤儿 tool_response，避免 provider 400；代码来源：AI生成
             log.warn("[ConversationWindow] 摘要生成失败，降级为保留最近 4 条旧消息, conv={}", conversationId);
             int fallbackKeep = Math.min(4, oldMessages.size());
             result.addAll(oldMessages.subList(oldMessages.size() - fallbackKeep, oldMessages.size()));
+            ToolPairSanitizer.removeOrphans(result);
             broadcastCompactStatus(conversationId, "failed", Map.of(
                     "reason", "summary_generation_failed",
                     "fallbackKept", fallbackKeep
@@ -730,11 +1067,12 @@ public class ConversationWindowManager {
         }
 
         // 压缩后校验
-        int resultTokens = TokenEstimator.estimatePromptTokens(result);
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：二次裁剪改用缓存估算并保护摘要/锚点，避免按头部删除把刚生成的摘要丢掉；代码来源：AI生成
+        int resultTokens = counts.of(result);
         if (resultTokens > historyBudget && result.size() > 2) {
             log.warn("[ConversationWindow] 压缩后仍超预算: {} > {}, 执行二次裁剪", resultTokens, historyBudget);
-            result = trimToFit(result, historyBudget);
-            resultTokens = TokenEstimator.estimatePromptTokens(result);
+            result = trimToFit(result, historyBudget, counts);
+            resultTokens = counts.of(result);
         }
 
         // Persist the boundary + announce completion only when the summary
@@ -791,17 +1129,38 @@ public class ConversationWindowManager {
      * 从消息列表末尾向前累加 token，直到耗尽预算或达到最小消息数。
      */
     private int findTailBoundary(List<Message> messages, int headEnd, int tailTokenBudget) {
+        return findTailBoundary(messages, headEnd, tailTokenBudget, Integer.MAX_VALUE);
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：尾部保护同时受历史预算约束，避免固定最小条数独占小窗口导致压缩必然失败；代码来源：AI生成
+    private int findTailBoundary(List<Message> messages, int headEnd, int tailTokenBudget, int historyBudget) {
         int n = messages.size();
         if (n <= headEnd + 1) return headEnd;
 
-        int minTail = Math.min(properties.getProtectLastMinMessages(), n - headEnd - 1);
+        int configuredTail = properties == null ? 10 : properties.getProtectLastMinMessages();
+        int minTail = Math.min(configuredTail, n - headEnd - 1);
         // 兼容旧配置：如果 protectLastMinMessages 未设置但 preserveRecentPairs 有值
-        int pairsBased = properties.getPreserveRecentPairs() * 2;
+        int pairsBased = properties == null ? 10 : properties.getPreserveRecentPairs() * 2;
         if (pairsBased > minTail) {
             minTail = Math.min(pairsBased, n - headEnd - 1);
         }
 
         int softCeiling = (int) (tailTokenBudget * 1.5);
+        if (historyBudget > 0 && historyBudget < softCeiling) {
+            softCeiling = historyBudget;
+        }
+        // Cap the absolute minimum by what actually fits the ceiling: keeping
+        // 10 large messages in an 8k window otherwise consumes the whole budget.
+        int fitting = 0;
+        int fittingTokens = 0;
+        for (int i = n - 1; i >= headEnd; i--) {
+            int msgTokens = TokenEstimator.estimatePromptTokens(messages.get(i));
+            if (fittingTokens + msgTokens > softCeiling) break;
+            fittingTokens += msgTokens;
+            fitting++;
+        }
+        minTail = Math.min(minTail, Math.max(1, fitting));
+
         int accumulated = 0;
         int cutIdx = n;
 
@@ -917,7 +1276,8 @@ public class ConversationWindowManager {
         }
 
         int prefixSize = cut - headEnd;
-        int minPrefix = Math.max(0, properties.getPairSafeMinPrefixToCompact());
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：配置对象可能为 null（直接构造的测试/嵌入场景），读取 pair-safe 最小前缀时补默认值；代码来源：AI生成
+        int minPrefix = properties == null ? 0 : Math.max(0, properties.getPairSafeMinPrefixToCompact());
         if (prefixSize < minPrefix) {
             log.info("[ConversationWindow] Pair-safe boundary left {} prefix message(s) (< minPrefix={}); skipping compaction",
                     prefixSize, minPrefix);
@@ -960,7 +1320,8 @@ public class ConversationWindowManager {
      * structured-summary pipeline, which the anchor logic does not.
      */
     Message buildFirstUserAnchor(List<Message> oldMessages) {
-        if (!properties.isFirstUserAnchorEnabled()) {
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：配置对象可能为 null，此时按默认开启锚点处理，避免 NPE；代码来源：AI生成
+        if (properties != null && !properties.isFirstUserAnchorEnabled()) {
             return null;
         }
         UserMessage firstUser = null;
@@ -1020,14 +1381,20 @@ public class ConversationWindowManager {
     }
 
     /**
-     * 计算摘要字数预算：被压缩内容 token 的 20%，不低于 500、不超过 3000。
+     * 计算摘要 token 预算：被压缩内容 token 的 20%，并受 LLM maxToken 上限约束。
      */
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：摘要预算单位由字符改为 token 并与 summaryMaxTokens 对齐，避免中文 3000 字符预算被 800 maxToken 截断；代码来源：AI生成
     private int computeSummaryBudget(List<Message> turnsToSummarize) {
-        // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：摘要预算按 provider 可见消息体积计算，避免工具响应正文被漏算；代码来源：AI生成
         int contentTokens = TokenEstimator.estimatePromptTokens(turnsToSummarize);
+        if (properties == null) {
+            return 800;
+        }
         int budget = (int) (contentTokens * properties.getSummaryBudgetRatio());
-        return Math.max(properties.getSummaryBudgetFloor(),
-                Math.min(budget, properties.getSummaryBudgetCeiling()));
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：摘要预算下限不得高于被压缩内容自身 token，避免几十 token 的内容生成 500 token 摘要；代码来源：AI生成
+        int configuredFloor = Math.min(properties.getSummaryBudgetFloor(), properties.getSummaryMaxTokens());
+        int floor = Math.min(configuredFloor, Math.max(1, contentTokens));
+        int ceiling = Math.min(properties.getSummaryBudgetCeiling(), properties.getSummaryMaxTokens());
+        return Math.max(1, Math.max(floor, Math.min(budget, ceiling)));
     }
 
     // ==================== 工具结果处理 ====================
@@ -1096,7 +1463,8 @@ public class ConversationWindowManager {
         List<Message> pruned = new ArrayList<>(messages);
         // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——预裁剪按 pin 预算保留最新 skill 正文，预算外走 spill 而非重复/丢失；代码来源：AI生成
         Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
-        java.util.Set<String> seenLargeOutputs = new java.util.HashSet<>();
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：去重集合改存内容指纹，避免把大段工具正文作为 HashSet key 长期占用内存；代码来源：AI生成
+        java.util.Set<Long> seenLargeOutputs = new java.util.HashSet<>();
         int changed = 0;
         int spilled = 0;
         for (int i = pruned.size() - 1; i >= 0; i--) {
@@ -1119,7 +1487,7 @@ public class ConversationWindowManager {
                 if (keepFull || protectedResponse || data == null || data.isEmpty() || alreadySpilled) {
                     newResponses.add(r);
                     if (data != null && data.length() > DEDUP_MIN_CHARS) {
-                        seenLargeOutputs.add(data);
+                        seenLargeOutputs.add(outputFingerprint(data));
                     }
                     continue;
                 }
@@ -1128,7 +1496,7 @@ public class ConversationWindowManager {
                 // bodies are deliberately excluded — an unpinned SKILL.md must
                 // be spilled with a path, not replaced by a pointer-less dedup line.
                 if (!LOAD_SKILL_TOOL.equals(name)
-                        && data.length() > DEDUP_MIN_CHARS && seenLargeOutputs.contains(data)) {
+                        && data.length() > DEDUP_MIN_CHARS && seenLargeOutputs.contains(outputFingerprint(data))) {
                     String replacement = "[" + name
                             + "] duplicate tool output omitted; same content appeared later.";
                     newResponses.add(new ToolResponseMessage.ToolResponse(r.id(), name, replacement));
@@ -1147,7 +1515,7 @@ public class ConversationWindowManager {
                     if (candidate != null
                             && candidate.startsWith(ToolResultStorage.SPILL_MARKER_PREFIX)) {
                         newResponses.add(new ToolResponseMessage.ToolResponse(r.id(), name, candidate));
-                        seenLargeOutputs.add(data);
+                        seenLargeOutputs.add(outputFingerprint(data));
                         messageChanged = true;
                         spilled++;
                         continue;
@@ -1160,7 +1528,7 @@ public class ConversationWindowManager {
                 // tokens than to silently destroy data the model might need.
                 newResponses.add(r);
                 if (data.length() > DEDUP_MIN_CHARS) {
-                    seenLargeOutputs.add(data);
+                    seenLargeOutputs.add(outputFingerprint(data));
                 }
             }
             if (messageChanged) {
@@ -1305,13 +1673,17 @@ public class ConversationWindowManager {
      *                     verbatim; older ones are compacted. Negative or zero
      *                     disables the pass.
      */
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：复用一次计算出的 skill pin 集合，避免重复全量扫描；代码来源：AI生成
     public List<Message> compactAgedToolResponses(List<Message> messages, int keepRecentN) {
+        return compactAgedToolResponses(messages, keepRecentN, selectPinnedSkillResponseIds(messages));
+    }
+
+    private List<Message> compactAgedToolResponses(List<Message> messages, int keepRecentN,
+                                                    Set<String> pinnedSkillIds) {
         if (messages == null || messages.isEmpty() || keepRecentN <= 0) {
             return messages;
         }
         List<Message> out = new ArrayList<>(messages);
-        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——老化压缩只保留预算内 skill 正文，其余给出可重载/可恢复占位符；代码来源：AI生成
-        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         int seen = 0;
         int compacted = 0;
         boolean anyChange = false;
@@ -1426,10 +1798,13 @@ public class ConversationWindowManager {
      * <p>Spill-marker responses are left untouched so their on-disk pointer
      * survives intact across compaction.
      */
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：复用一次计算出的 skill pin 集合，避免每个压缩阶段重复全量扫描；代码来源：AI生成
     int softTrimToolResults(List<Message> messages) {
+        return softTrimToolResults(messages, selectPinnedSkillResponseIds(messages));
+    }
+
+    int softTrimToolResults(List<Message> messages, Set<String> pinnedSkillIds) {
         int trimmed = 0;
-        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——软裁剪按 pin 预算保护 skill 正文，避免把未 pin 的 SKILL.md 截成不可恢复的片段；代码来源：AI生成
-        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         for (int i = 0; i < messages.size(); i++) {
             if (messages.get(i) instanceof ToolResponseMessage trm) {
                 List<ToolResponseMessage.ToolResponse> newResponses = new ArrayList<>();
@@ -1474,10 +1849,13 @@ public class ConversationWindowManager {
      * survives — a placeholder here would force the model to abandon a
      * tool output it could otherwise recover via {@code read_file}.
      */
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：复用一次计算出的 skill pin 集合，避免每个压缩阶段重复全量扫描；代码来源：AI生成
     int hardClearToolResults(List<Message> messages) {
+        return hardClearToolResults(messages, selectPinnedSkillResponseIds(messages));
+    }
+
+    int hardClearToolResults(List<Message> messages, Set<String> pinnedSkillIds) {
         int cleared = 0;
-        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——硬清理仅保护预算内 skill；被驱逐正文改为可重载占位符；代码来源：AI生成
-        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         for (int i = 0; i < messages.size(); i++) {
             if (messages.get(i) instanceof ToolResponseMessage trm) {
                 boolean changed = false;
@@ -1512,10 +1890,13 @@ public class ConversationWindowManager {
      * <p>Spill-marker responses are left untouched so the summary input
      * still has the on-disk path the model might cite back in its summary.
      */
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：复用一次计算出的 skill pin 集合，避免每个压缩阶段重复全量扫描；代码来源：AI生成
     int prePruneForSummary(List<Message> messages) {
+        return prePruneForSummary(messages, selectPinnedSkillResponseIds(messages));
+    }
+
+    int prePruneForSummary(List<Message> messages, Set<String> pinnedSkillIds) {
         int pruned = 0;
-        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——摘要输入预清理同样遵守 skill pin 预算；代码来源：AI生成
-        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         for (int i = 0; i < messages.size(); i++) {
             if (messages.get(i) instanceof ToolResponseMessage trm) {
                 // Move 4: skip the entire ToolResponseMessage if every
@@ -1578,17 +1959,27 @@ public class ConversationWindowManager {
      */
     int spillEvictToolResults(List<Message> messages, String conversationId,
                               String workspaceBasePath) {
+        return spillEvictToolResults(messages, conversationId, workspaceBasePath,
+                false, selectPinnedSkillResponseIds(messages));
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：新增 skillsOnly 与预计算 pin 集合重载，使前置 skill spill 与通用无损 spill 职责分离；代码来源：AI生成
+    int spillEvictToolResults(List<Message> messages, String conversationId,
+                              String workspaceBasePath, boolean skillsOnly,
+                              Set<String> pinnedSkillIds) {
         if (toolResultStorage == null || conversationId == null || conversationId.isBlank()) {
             return 0;
         }
         int spilled = 0;
-        // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——Phase 2.7 对预算外 SKILL.md 使用强制 spill，保留可恢复路径；代码来源：AI生成
-        Set<String> pinnedSkillIds = selectPinnedSkillResponseIds(messages);
         for (int i = 0; i < messages.size(); i++) {
             if (!(messages.get(i) instanceof ToolResponseMessage trm)) continue;
             List<ToolResponseMessage.ToolResponse> newResponses = new ArrayList<>();
             boolean changed = false;
             for (ToolResponseMessage.ToolResponse r : trm.getResponses()) {
+                if (skillsOnly && !LOAD_SKILL_TOOL.equals(r.name())) {
+                    newResponses.add(r);
+                    continue;
+                }
                 if (isProtectedToolResponse(r, pinnedSkillIds)) {
                     newResponses.add(r);
                     continue;
@@ -1670,8 +2061,9 @@ public class ConversationWindowManager {
             promptMessages.add(new SystemMessage(systemPrompt));
             promptMessages.add(new UserMessage(userPrompt));
 
+            // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：摘要 LLM maxToken 与 computeSummaryBudget 的 null 兜底保持一致，避免配置缺失时 NPE 被误判为摘要失败；代码来源：AI生成
             ChatOptions options = DashScopeChatOptions.builder()
-                    .withMaxToken(properties.getSummaryMaxTokens())
+                    .withMaxToken(properties == null ? 800 : properties.getSummaryMaxTokens())
                     .build();
 
             ChatResponse response = chatModel.call(new Prompt(promptMessages, options));
@@ -1772,23 +2164,43 @@ public class ConversationWindowManager {
     // ==================== 辅助方法 ====================
 
     /**
-     * 二次裁剪：从前往后移除消息直到 token 预算满足。
+     * 二次裁剪：优先移除保留尾部中最旧的非压缩产物消息。
      */
     private List<Message> trimToFit(List<Message> messages, int budget) {
+        return trimToFit(messages, budget, new TokenCounts());
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：二次裁剪保护摘要与锚点，避免按头部删除把刚生成的摘要丢掉；代码来源：AI生成
+    private List<Message> trimToFit(List<Message> messages, int budget, TokenCounts counts) {
         // 修改人:祝奔；时间：2026-12-03T09:59:56.890Z；修改原因/内容：二次裁剪按 provider 可见 token 计算，包含工具响应正文与工具调用参数；代码来源：AI生成
-        int startIndex = 0;
-        int totalTokens = TokenEstimator.estimatePromptTokens(messages);
+        List<Message> result = new ArrayList<>(messages);
+        int totalTokens = counts.of(result);
+        int removed = 0;
 
-        while (totalTokens > budget && startIndex < messages.size() - 2) {
-            totalTokens -= TokenEstimator.estimatePromptTokens(messages.get(startIndex));
-            startIndex++;
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：二次裁剪同样先收缩冗长摘要，再删除最新尾部消息；代码来源：AI生成
+        totalTokens = shrinkArtifactsToFloor(result, budget, counts);
+
+        while (totalTokens > budget && result.size() > 2) {
+            int victim = -1;
+            for (int i = 0; i < result.size(); i++) {
+                if (!isCompactionArtifact(result.get(i))) {
+                    victim = i;
+                    break;
+                }
+            }
+            if (victim < 0) {
+                break;
+            }
+            result.remove(victim);
+            ToolPairSanitizer.removeOrphans(result);
+            totalTokens = counts.of(result);
+            removed++;
         }
 
-        if (startIndex > 0) {
-            log.info("[ConversationWindow] 二次裁剪移除 {} 条消息, 最终 {} tokens", startIndex, totalTokens);
-            return new ArrayList<>(messages.subList(startIndex, messages.size()));
+        if (removed > 0) {
+            log.info("[ConversationWindow] 二次裁剪移除 {} 条消息, 最终 {} tokens", removed, totalTokens);
         }
-        return messages;
+        return result;
     }
 
     // ==================== PTL 紧急压缩 ====================
@@ -1834,10 +2246,21 @@ public class ConversationWindowManager {
                                           ChatModel chatModel,
                                           String conversationId,
                                           Long agentId) {
+        return compactForRetry(messages, chatModel, conversationId, agentId, null);
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：PTL 压缩透传 workspace 路径，避免 spill 落到临时目录而不是 agent 工作区；代码来源：AI生成
+    public List<Message> compactForRetry(List<Message> messages,
+                                          ChatModel chatModel,
+                                          String conversationId,
+                                          Long agentId,
+                                          String workspaceBasePath) {
         if (messages == null || messages.size() <= 2) {
             return null;
         }
 
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：PTL 入口同样归一化会话 ID，避免冷却 Map 收到 null 键；代码来源：AI生成
+        conversationId = normalizeConversationId(conversationId);
         // Sweep the cooldown map on every PTL entry. The summaryCache sweep
         // already covers normal-compaction traffic via fitToWindow; without
         // this call here, a conversation that only ever hits PTL never
@@ -1896,7 +2319,7 @@ public class ConversationWindowManager {
 
         List<Message> compacted = compactMessages(messages, forcedBudget, forcedTailBudget,
                 chatModel, conversationId, agentId, currentTokens, spillsAtEntry,
-                "prompt_too_long", null);
+                "prompt_too_long", workspaceBasePath);
 
         if (compacted == messages || TokenEstimator.estimatePromptTokens(compacted) >= currentTokens) {
             log.warn("[ConversationWindow] PTL structured compaction had no effect for conv={}, falling back to tail-only",
@@ -1935,20 +2358,45 @@ public class ConversationWindowManager {
         return until != null && System.currentTimeMillis() < until;
     }
 
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：冷却状态变化时刷新访问时间，使其纳入统一过期清理；代码来源：AI生成
     private void setSummaryCooldown(String conversationId) {
         summaryCooldownUntil.put(conversationId, System.currentTimeMillis() + SUMMARY_COOLDOWN_MS);
+        touchSummaryState(conversationId);
     }
 
     private void clearSummaryCooldown(String conversationId) {
         summaryCooldownUntil.remove(conversationId);
+        touchSummaryState(conversationId);
     }
 
     // ==================== 缓存管理 ====================
 
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：摘要相关状态 map 增加统一 TTL 清理，避免长期运行无界增长；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：增加容量上限清理，且不删除固定条带锁，避免锁对象在持有期间被替换；代码来源：AI生成
     private void evictExpiredEntries() {
         summaryCache.entrySet().removeIf(entry -> entry.getValue().isExpired(CACHE_TTL_MS));
         long ptlCutoff = System.currentTimeMillis() - PTL_FORCE_LLM_COOLDOWN_MS;
         ptlForceCompactAt.entrySet().removeIf(entry -> entry.getValue() < ptlCutoff);
+
+        long stateCutoff = System.currentTimeMillis() - CACHE_TTL_MS;
+        Set<String> expired = new java.util.HashSet<>();
+        summaryStateTouchedAt.forEach((key, touched) -> {
+            if (touched < stateCutoff) expired.add(key);
+        });
+        for (String key : expired) {
+            removeSummaryState(key);
+        }
+
+        // TTL 尚未到期但会话数超限时，按最近访问时间淘汰最旧的条目。
+        int overflow = summaryStateTouchedAt.size() - MAX_SUMMARY_STATE_CONVERSATIONS;
+        if (overflow > 0) {
+            summaryStateTouchedAt.entrySet().stream()
+                    .sorted(java.util.Map.Entry.comparingByValue())
+                    .limit(overflow)
+                    .map(java.util.Map.Entry::getKey)
+                    .toList()
+                    .forEach(this::removeSummaryState);
+        }
     }
 
     record CachedSummary(String summary, long createdAt) {

@@ -427,6 +427,21 @@ public class ReasoningNode implements NodeAction {
         return groundingEnforced ? prompt + GROUNDED_CONTRACT : prompt;
     }
 
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：修复上下文窗口预算漏算运行时追加的 system prompt 段，暴露统一入口让构建阶段按真实前缀计费；代码来源：AI生成
+    /**
+     * Build the exact system prompt the reasoning node will send, for budget
+     * accounting at agent-build / initial-state time. Over-estimating is safe:
+     * a tool demoted later only makes the real prefix smaller than budgeted.
+     */
+    public static String buildBudgetSystemPrompt(String basePrompt, Collection<ToolCallback> callbacks) {
+        boolean groundingEnforced = callbacks != null && callbacks.stream().anyMatch(cb -> {
+            if (cb == null || cb.getToolDefinition() == null) return false;
+            String name = cb.getToolDefinition().name();
+            return name != null && name.toLowerCase(Locale.ROOT).replace("-", "_").startsWith("wiki_");
+        });
+        return buildGroundedSystemPrompt(basePrompt == null ? "" : basePrompt, groundingEnforced);
+    }
+
     /**
      * The grounded-answer contract (cite-or-refuse) only fits agents that retrieve
      * from a knowledge base. Detecting a bound {@code wiki_*} tool scopes the strict
@@ -810,7 +825,12 @@ public class ReasoningNode implements NodeAction {
         // still hold once budget fires.
         int systemTokens = TokenEstimator.estimateTokens(systemPrompt);
         int toolsTokens = TokenEstimator.estimateToolsTokens(toolCallbacks);
-        int loopReservedPrefixTokens = systemTokens + toolsTokens
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：L2 循环预算复用 L1 的运行时前缀预留口径，避免两层预算对不可裁剪前缀的估算不一致；代码来源：AI生成
+        int runtimePrefixReserve = conversationWindowManager != null
+                ? conversationWindowManager.estimateRuntimePrefixReserveTokens(
+                        loopContextWindowTokens(), systemTokens, toolsTokens)
+                : 0;
+        int loopReservedPrefixTokens = systemTokens + toolsTokens + runtimePrefixReserve
                 + maxOutputTokens + LOOP_PREFIX_AUXILIARY_RESERVE_TOKENS;
         LoopBudgetConfig loopCfg = LoopBudgetConfig.forContext(loopContextWindowTokens())
                 .withReservedPrefixTokens(loopReservedPrefixTokens);
@@ -1062,8 +1082,9 @@ public class ReasoningNode implements NodeAction {
                     }
                 }
 
+                // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：PTL 压缩透传工作区路径，使落盘结果留在 agent 工作区；代码来源：AI生成
                 List<Message> compactedMessages = conversationWindowManager.compactForRetry(
-                        messages, chatModel, conversationId, agentIdLong);
+                        messages, chatModel, conversationId, agentIdLong, workspaceBasePath);
 
                 if (compactedMessages != null && compactedMessages.size() < messages.size()) {
                     // Reuse the SAME non-history prefix — wiki/runtime context preserved.

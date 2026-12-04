@@ -3,6 +3,7 @@ package vip.mate.agent.context;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 
@@ -38,6 +39,10 @@ public final class TokenEstimator {
     static final int PER_TOOL_RESPONSE_OVERHEAD = 6;
     /** Tool call framing (id/type/name) not covered by arguments(). */
     static final int PER_TOOL_CALL_OVERHEAD = 6;
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：修复当前轮消息预算漏算图片等媒体附件导致 historyBudget 偏大的问题；代码来源：AI生成
+    /** Conservative per-media token charge; media payloads are not part of getText(). */
+    static final int PER_MEDIA_TOKEN_ESTIMATE = 1024;
 
     private TokenEstimator() {
     }
@@ -142,6 +147,20 @@ public final class TokenEstimator {
             total += estimatePromptTokens(message);
         }
         return total;
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：新增当前轮用户消息的媒体 token 估算，供窗口预算把真实附件体积计入固定前缀；代码来源：AI生成
+    /**
+     * Extra provider-visible cost of media attached to the current user turn.
+     * Text is already covered by {@link #estimatePromptTokens(Message)};
+     * images are charged a flat conservative amount because their real token
+     * cost depends on the model's image encoder and is unknown here.
+     */
+    public static int estimateMediaTokens(UserMessage message) {
+        if (message == null || message.getMedia() == null || message.getMedia().isEmpty()) {
+            return 0;
+        }
+        return message.getMedia().size() * PER_MEDIA_TOKEN_ESTIMATE;
     }
 
     /**

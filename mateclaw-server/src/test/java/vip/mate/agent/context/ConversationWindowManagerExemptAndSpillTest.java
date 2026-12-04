@@ -420,6 +420,126 @@ class ConversationWindowManagerExemptAndSpillTest {
                 "clamped history must fit the budget: " + TokenEstimator.estimatePromptTokens(clamped));
     }
 
+    // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：补充窗口预算优化回归测试（内容缓存键、摘要保护、零预算跳过 LLM、目标占比与自适应余量）；代码来源：AI生成
+    @Test
+    @DisplayName("summary cache key is scoped by content fingerprint and compression round")
+    void summaryCacheKeyIsContentAndRoundScoped() {
+        List<Message> a = List.of(new UserMessage("goal-A"), new UserMessage("tail-A"));
+        List<Message> b = List.of(new UserMessage("goal-B"), new UserMessage("tail-B"));
+
+        String keyA0 = ConversationWindowManager.summaryCacheKey("conv", a, 0);
+        String keyB0 = ConversationWindowManager.summaryCacheKey("conv", b, 0);
+        String keyA1 = ConversationWindowManager.summaryCacheKey("conv", a, 1);
+
+        assertFalse(keyA0.equals(keyB0), "same message count with different content must not share a cache key");
+        assertFalse(keyA0.equals(keyA1), "a new compression round must not reuse the previous summary");
+    }
+
+    @Test
+    @DisplayName("post-compaction clamp keeps the generated summary artifact")
+    void postCompactionClampKeepsSummaryArtifact() {
+        ConversationWindowProperties props = new ConversationWindowProperties();
+        ConversationWindowManager mgr = new ConversationWindowManager(props, null, null);
+        List<Message> history = List.of(
+                new UserMessage(ConversationWindowManager.SUMMARY_PREFIX + "kept summary"),
+                trm("read_file", "y".repeat(10000)));
+
+        List<Message> clamped = mgr.enforcePostCompactionBudget(history, 120, "conv-clamp-summary", null);
+
+        assertTrue(clamped.stream().anyMatch(m -> m.getText() != null
+                        && m.getText().startsWith(ConversationWindowManager.SUMMARY_PREFIX)),
+                "the summary must survive deterministic clamping");
+        assertTrue(TokenEstimator.estimatePromptTokens(clamped) <= 120);
+    }
+
+    @Test
+    @DisplayName("zero history budget drops history without calling the summary LLM")
+    void zeroBudgetSkipsSummaryLlm() {
+        ConversationWindowManager mgr = new ConversationWindowManager(
+                new ConversationWindowProperties(), null, null);
+        ChatModel chatModel = mock(ChatModel.class);
+
+        List<Message> result = mgr.fitToWindow(
+                List.of(new UserMessage("old history")), "s".repeat(1000), "current",
+                100, chatModel, "conv-zero-budget", null);
+
+        assertTrue(result.isEmpty(), "fixed prefix larger than the window leaves no room for history");
+        verify(chatModel, times(0)).call(any(Prompt.class));
+    }
+
+    @Test
+    @DisplayName("post-compaction target and safety reserve are window calibrated")
+    void budgetHelpersAreWindowCalibrated() {
+        ConversationWindowManager mgr = new ConversationWindowManager(
+                new ConversationWindowProperties(), null, null);
+
+        // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：默认压缩后目标占比降到 0.70，同步更新断言；代码来源：AI生成
+        assertEquals(700, mgr.postCompactionTargetWindow(1000));
+        assertEquals(256, mgr.computeSafetyReserve(1000));
+        assertEquals(6400, mgr.computeSafetyReserve(200000));
+    }
+
+    // 修改人:祝奔；时间：2026-12-04T03:41:50.444Z；修改原因/内容：补充窗口预算回归测试（目标占比生效、缓存键中间差异、首轮超长诊断、钳制优先收缩摘要）；代码来源：AI生成
+    @Test
+    @DisplayName("post-compaction target only takes effect below the trigger ratio")
+    void effectiveTargetFallsBackWhenAtOrAboveTrigger() {
+        ConversationWindowProperties props = new ConversationWindowProperties();
+        ConversationWindowManager mgr = new ConversationWindowManager(props, null, null);
+
+        assertEquals(700, mgr.effectivePostCompactionTargetWindow(1000, 750));
+        props.setPostCompactionTargetRatio(0.90);
+        assertEquals(750, mgr.effectivePostCompactionTargetWindow(1000, 750));
+    }
+
+    @Test
+    @DisplayName("summary cache key distinguishes middle content changes")
+    void summaryCacheKeyIncludesMiddleContent() {
+        List<Message> a = List.of(new UserMessage("goal"), new UserMessage("middle-A"), new UserMessage("tail"));
+        List<Message> b = List.of(new UserMessage("goal"), new UserMessage("middle-B"), new UserMessage("tail"));
+
+        assertFalse(ConversationWindowManager.summaryCacheKey("conv", a, 0)
+                .equals(ConversationWindowManager.summaryCacheKey("conv", b, 0)));
+    }
+
+    @Test
+    @DisplayName("first-turn fixed prefix overflow emits a diagnostic event")
+    void firstTurnOverflowEmitsDiagnostic() {
+        ConversationWindowManager mgr = new ConversationWindowManager(
+                new ConversationWindowProperties(), null, null);
+        ChatStreamTracker tracker = mock(ChatStreamTracker.class);
+        mgr.setStreamTracker(tracker);
+        ChatModel chatModel = mock(ChatModel.class);
+
+        List<Message> result = mgr.fitToWindow(
+                List.of(), "s".repeat(4000), "current", 100, chatModel, "conv-first", null);
+
+        assertTrue(result.isEmpty());
+        ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
+        verify(tracker).broadcastObject(eq("conv-first"), eq("compact_status"), payload.capture());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> event = (Map<String, Object>) payload.getValue();
+        assertEquals("skipped", event.get("status"));
+        assertEquals("first_turn_overflow", event.get("reason"));
+    }
+
+    @Test
+    @DisplayName("final clamp shrinks the summary before dropping the recent tail")
+    void clampShrinksSummaryBeforeDroppingTail() {
+        ConversationWindowManager mgr = new ConversationWindowManager(
+                new ConversationWindowProperties(), null, null);
+        List<Message> history = List.of(
+                new UserMessage(ConversationWindowManager.SUMMARY_PREFIX + "x".repeat(3000)),
+                new UserMessage("recent-tail"));
+
+        List<Message> clamped = mgr.enforcePostCompactionBudget(history, 400, "conv-clamp-priority", null);
+
+        assertTrue(clamped.stream().anyMatch(m -> m.getText() != null
+                && m.getText().startsWith(ConversationWindowManager.SUMMARY_PREFIX)),
+                "summary must survive as a shortened artifact");
+        assertTrue(clamped.stream().anyMatch(m -> "recent-tail".equals(m.getText())),
+                "recent tail must not be dropped while the summary can still shrink");
+    }
+
     // ==================== helpers ====================
 
     // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段三 C——测试skill pin预算与spill回退；代码来源：AI生成

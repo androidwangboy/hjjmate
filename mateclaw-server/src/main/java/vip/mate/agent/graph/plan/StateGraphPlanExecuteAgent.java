@@ -313,24 +313,28 @@ public class StateGraphPlanExecuteAgent extends BaseAgent implements StructuredS
         // 加载会话历史（复用 BaseAgent.buildConversationHistory，与 ReAct 对齐）
         List<Message> historyMessages = buildConversationHistory(conversationId, userMessage);
 
-        // 上下文窗口管理：裁剪超出模型 context window 的历史（含当前消息预算）
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：当前轮消息必须在窗口预算前构造，否则图片附件与 routing 后的正文不计入固定前缀；代码来源：AI生成
+        BaseAgent.CurrentTurnUserMessage currentTurn = buildCurrentUserMessageWithRouting(conversationId, userMessage);
+
+        // 修改人:祝奔；时间：2026-12-04T02:37:41.716Z；修改原因/内容：传入运行时真实 systemPrompt 与最终 UserMessage，修复 fixedTokens 漏算；代码来源：AI生成
         if (conversationWindowManager != null) {
             Long parsedAgentId = null;
             try { parsedAgentId = Long.valueOf(agentId); } catch (Exception ignored) {}
+            java.util.List<org.springframework.ai.tool.ToolCallback> callbacks =
+                    toolSet != null ? toolSet.callbacks() : null;
             historyMessages = conversationWindowManager.fitToWindow(
                     historyMessages,
-                    systemPrompt != null ? systemPrompt : "",
-                    userMessage,
+                    vip.mate.agent.graph.node.ReasoningNode.buildBudgetSystemPrompt(systemPrompt, callbacks),
+                    currentTurn.userMessage(),
                     maxInputTokens,
                     chatModel,
                     conversationId,
                     parsedAgentId,
-                    toolSet != null ? toolSet.callbacks() : null,
+                    callbacks,
                     workspaceBasePath);
         }
 
         List<Message> messages = new ArrayList<>(historyMessages);
-        BaseAgent.CurrentTurnUserMessage currentTurn = buildCurrentUserMessageWithRouting(conversationId, userMessage);
         messages.add(currentTurn.userMessage());
 
         // 构建 working context：对历史消息做受控长度摘要
