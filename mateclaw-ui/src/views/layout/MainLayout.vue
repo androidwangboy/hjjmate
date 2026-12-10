@@ -444,6 +444,13 @@ const navGroups = computed(() => [
         icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
         requiredCapability: 'manage:agents',
       },
+      // 修改人:祝奔；时间：2026-12-09T05:54:36.305Z；修改原因/内容：第12步为 Dify 菜单增加前端灰度开关；代码来源：AI生成
+      ...(import.meta.env.VITE_DIFY_WORKFLOW_ENABLED !== 'false' ? [{
+        path: '/difyworkflow',
+        label: t('nav.difyworkflow'),
+        icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+        requiredCapability: 'manage:agents',
+      }] : []),
       // 企业场景功能暂未启用
       // {
       //   path: '/enterprise',

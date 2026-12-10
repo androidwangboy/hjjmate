@@ -1,0 +1,75 @@
+package vip.mate.workflow.dify.runtime.nodes;
+
+// 修改人:祝奔；时间：2026-12-09T02:59:28.694Z；修改原因/内容：第7步实现 llm 节点；代码来源：AI生成
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import vip.mate.workflow.dify.runtime.DifyLlmPort;
+import vip.mate.workflow.dify.service.DifyModelMappingPort;
+import vip.mate.workflow.dify.runtime.DifyNodeContext;
+import vip.mate.workflow.dify.runtime.DifyNodeExecutionType;
+import vip.mate.workflow.dify.runtime.DifyNodeResult;
+import vip.mate.workflow.dify.runtime.ObjectMapperHolder;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+/** llm 节点：渲染 prompt_template，调用工作区模型，支持结构化 JSON 输出。 */
+public class LlmNode extends AbstractLlmNode {
+
+    public LlmNode(DifyLlmPort llmPort, DifyModelMappingPort mappingPort) {
+        super(llmPort, mappingPort);
+    }
+
+    @Override public String type() { return "llm"; }
+    @Override public DifyNodeExecutionType executionType() { return DifyNodeExecutionType.EXECUTABLE; }
+
+    @Override
+    public DifyNodeResult execute(DifyNodeContext context) {
+        Optional<DifyModelMappingPort.ResolvedModel> resolved = resolveModel(context);
+        if (resolved.isEmpty()) {
+            return DifyNodeResult.failed("模型未映射到工作区模型配置", "ModelMappingMissing");
+        }
+
+        List<DifyLlmPort.ChatMessage> messages = new ArrayList<>();
+        JsonNode template = context.nodeData().path("prompt_template");
+        if (template.isArray()) {
+            for (JsonNode message : template) {
+                messages.add(new DifyLlmPort.ChatMessage(
+                        message.path("role").asText("user"), render(context, message.path("text").asText(""))));
+            }
+        } else if (template.isObject() && template.has("text")) {
+            messages.add(new DifyLlmPort.ChatMessage("user", render(context, template.path("text").asText(""))));
+        }
+        if (messages.isEmpty()) {
+            return DifyNodeResult.failed("llm 节点缺少 prompt_template", "InvalidPrompt");
+        }
+
+        String answer;
+        try {
+            answer = llmPort.chat(resolved.get().providerId(), resolved.get().modelId(),
+                    messages, completionParams(context));
+        } catch (Exception e) {
+            return DifyNodeResult.failed("模型调用失败: " + e.getMessage(), "ModelInvocationError");
+        }
+
+        ObjectNode outputs = context.variablePool().objectNode();
+        outputs.put("text", answer);
+        JsonNode schema = context.nodeData().path("structured_output");
+        boolean structured = context.nodeData().path("structured_output_enabled").asBoolean(false)
+                && schema.isObject() && !schema.isEmpty();
+        if (structured) {
+            try {
+                JsonNode parsed = ObjectMapperHolder.MAPPER.readTree(answer);
+                if (!parsed.isObject()) {
+                    return DifyNodeResult.failed("结构化输出不是 JSON 对象", "StructuredOutputError");
+                }
+                parsed.fields().forEachRemaining(entry -> outputs.set(entry.getKey(), entry.getValue()));
+            } catch (Exception e) {
+                return DifyNodeResult.failed("结构化输出解析失败: " + e.getMessage(), "StructuredOutputError");
+            }
+        }
+        return DifyNodeResult.success(outputs);
+    }
+}

@@ -1,3 +1,5 @@
+// 修改人:祝奔；时间：2026-12-09T03:42:35.598Z；修改原因/内容：第10步增加 Dify 兼容工作流独立 API 客户端；代码来源：AI生成
+
 import axios from 'axios'
 import { handleAuthFailure, updateTokenFromHeader } from '@/utils/auth'
 import { WIKI_UPLOAD_TIMEOUT_MS } from '@/utils/wikiUpload'
@@ -657,6 +659,8 @@ export const modelApi = {
   // preferred-provider picker) has to read the choices from here.
   listProviderOptions: () => http.get('/models/options'),
   listEnabled: () => http.get('/models/enabled'),
+  // 已启用 Provider 下的全部模型：{ providerId, modelId, modelName }
+  listActiveModels: () => http.get('/models/active-model'),
   get: (id: string | number) => http.get(`/models/${id}`),
   getDefault: () => http.get('/models/default'),
   create: (data: any) => http.post('/models', data),
@@ -1728,6 +1732,90 @@ export const workflowApi = {
    *  response.data.data carries the WorkflowCompileFailure on a 422. */
   previewCompileDraft: (draftJson: string) =>
     http.post('/workflows/draft/preview-compile', { draftJson }),
+}
+
+// ==================== Dify compatible workflow ====================
+
+// 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：补充 Dify 工作流列表卡片所需的描述与审计字段；代码来源：AI生成
+export interface DifyWorkflowSummary {
+  id: number
+  workspaceId: number
+  name: string
+  description?: string | null
+  mode: string
+  draftJson?: string | null
+  importedDslVersion?: string | null
+  latestRevisionId?: number | null
+  createdBy?: number | null
+  updatedBy?: string | null
+  createTime?: string | null
+  updateTime?: string | null
+}
+
+export interface DifyImportDiagnostic {
+  severity: 'ERROR' | 'WARNING'
+  code: string
+  nodeId?: string | null
+  nodeType?: string | null
+  field?: string | null
+  message: string
+}
+
+export interface DifyCompileResult {
+  graphJson: string
+  appName: string
+  mode: string
+  importedVersion: string
+  normalizedVersion: string
+  diagnostics: DifyImportDiagnostic[]
+}
+
+export interface DifyModelMapping {
+  id: number
+  workspaceId: number
+  difyProvider: string
+  difyModel: string
+  providerId: string
+  modelId: string
+  priority: number
+}
+
+// 修改人:祝奔；时间：2026-12-09T09:52:16.338Z；修改原因/内容：增加 Dify 工作流调试运行接口；代码来源：AI生成
+export interface DifyRunExecutionResponse {
+  runId: number
+  state: string
+  errorMessage?: string | null
+  failedNodeId?: string | null
+  outputJson?: string | null
+  nodeExecutions?: Array<Record<string, unknown>>
+}
+
+/** Dify 通道独立于现有 workflowApi；两者不共用表、不改彼此行为。 */
+// 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：增加创建、复制、删除、覆盖导入与元数据更新接口；代码来源：AI生成
+export const difyWorkflowApi = {
+  list: (workspaceId: string | number) =>
+    http.get<DifyWorkflowSummary[]>('/dify/workflows', { params: { workspaceId } }),
+  get: (id: number) => http.get<DifyWorkflowSummary>(`/dify/workflows/${id}`),
+  create: (data: { name: string; description?: string; mode?: string }) =>
+    http.post<DifyWorkflowSummary>('/dify/workflows', data),
+  updateMeta: (id: number, data: { name?: string; description?: string }) =>
+    http.put<DifyWorkflowSummary>(`/dify/workflows/${id}/meta`, data),
+  copy: (id: number, data?: { name?: string; description?: string }) =>
+    http.post<DifyWorkflowSummary>(`/dify/workflows/${id}/copy`, data ?? {}),
+  remove: (id: number) => http.delete(`/dify/workflows/${id}`),
+  importInto: (id: number, yaml: string) =>
+    http.post<DifyWorkflowSummary>(`/dify/workflows/${id}/import`, { yaml }),
+  importDsl: (yaml: string, name?: string) =>
+    http.post<DifyWorkflowSummary>('/dify/workflows/import', { yaml, name }),
+  saveDraft: (id: number, graphJson: string, importedDslVersion?: string) =>
+    http.put<DifyWorkflowSummary>(`/dify/workflows/${id}/draft`, { graphJson, importedDslVersion }),
+  compile: (id: number) => http.post<DifyCompileResult>(`/dify/workflows/${id}/compile`),
+  run: (id: number, data?: { inputsJson?: string; conversationId?: string }) =>
+    http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/runs`, data ?? {}),
+  exportDsl: (id: number) => http.post<string>(`/dify/workflows/${id}/export`),
+  listModelMappings: () => http.get<DifyModelMapping[]>('/dify/workflows/model-mappings'),
+  upsertModelMapping: (data: Omit<DifyModelMapping, 'id' | 'workspaceId'>) =>
+    http.post<DifyModelMapping>('/dify/workflows/model-mappings', data),
 }
 
 export interface GeneratedDraft {

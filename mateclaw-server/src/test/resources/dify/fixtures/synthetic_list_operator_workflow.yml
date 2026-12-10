@@ -1,0 +1,94 @@
+# 派生夹具：基于 simple_passthrough_workflow.yml 构造，用于覆盖 list-operator 节点
+app:
+  description: Synthetic fixture for list-operator
+  icon: 🤖
+  icon_background: '#FFEAD5'
+  mode: workflow
+  name: synthetic-list-operator
+  use_icon_as_answer_icon: false
+dependencies: []
+kind: app
+version: 0.3.1
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features:
+    file_upload:
+      enabled: false
+    opening_statement: ''
+    retriever_resource:
+      enabled: true
+    sensitive_word_avoidance:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    suggested_questions: []
+    text_to_speech:
+      enabled: false
+  graph:
+    edges:
+    - data: {isInIteration: false, isInLoop: false, sourceType: start, targetType: list-operator}
+      id: edge-start-list
+      source: 'start-1'
+      sourceHandle: source
+      target: 'list-1'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data: {isInIteration: false, isInLoop: false, sourceType: list-operator, targetType: end}
+      id: edge-list-end
+      source: 'list-1'
+      sourceHandle: source
+      target: 'end-1'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    nodes:
+    - data:
+        desc: ''
+        selected: false
+        title: Start
+        type: start
+        variables:
+        - {label: query, max_length: null, options: [], required: true, type: text-input, variable: query}
+      height: 90
+      id: 'start-1'
+      position: {x: 30, y: 227}
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        desc: ''
+        filter_by: {conditions: [], enabled: false}
+        limit: {enabled: false, size: -1}
+        order_by: {enabled: false, key: '', value: asc}
+        selected: false
+        title: List Operator
+        type: list-operator
+        variable: ['start-1', query]
+      height: 90
+      id: 'list-1'
+      position: {x: 334, y: 227}
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        desc: ''
+        outputs:
+        - {value_selector: ['start-1', query], value_type: string, variable: query}
+        selected: false
+        title: End
+        type: end
+      height: 90
+      id: 'end-1'
+      position: {x: 638, y: 227}
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    viewport: {x: 0, y: 0, zoom: 0.7}

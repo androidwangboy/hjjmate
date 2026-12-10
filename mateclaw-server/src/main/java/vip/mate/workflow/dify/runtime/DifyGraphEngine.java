@@ -1,0 +1,403 @@
+package vip.mate.workflow.dify.runtime;
+
+// 修改人:祝奔；时间：2026-12-09T02:34:22.208Z；修改原因/内容：第5步实现精简版 DifyGraphEngine：边状态机、分支与 SKIPPED 传播、并行波次、重试与错误策略；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T02:40:00.000Z；修改原因/内容：重试等待按配置上限截断；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T03:25:24.845Z；修改原因/内容：第9步合并迭代子图执行记录到父运行轨迹；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T03:26:15.776Z；修改原因/内容：第9步透传 workspaceId 到子节点上下文；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T03:33:02.151Z；修改原因/内容：顶层图加载时跳过带 parentId 的迭代子节点及其边；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T04:28:31.765Z；修改原因/内容：第11步支持从指定失败节点重跑并记录失败节点 id；代码来源：AI生成
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 精简版 Dify 图执行器。节点按波次并行调度；同一波次全部完成后统一处理边状态，
+ * 使并行汇聚的行为可预测。边与节点状态沿用 Dify 的 UNKNOWN / TAKEN / SKIPPED 语义。
+ */
+public class DifyGraphEngine {
+
+    private enum State {
+        UNKNOWN, TAKEN, SKIPPED
+    }
+
+    private record GNode(String id, JsonNode data, String type, DifyNodeExecutionType executionType) {
+    }
+
+    private static final class GEdge {
+        private final String id;
+        private final String source;
+        private final String target;
+        private final String sourceHandle;
+        private State state = State.UNKNOWN;
+
+        private GEdge(String id, String source, String target, String sourceHandle) {
+            this.id = id;
+            this.source = source;
+            this.target = target;
+            this.sourceHandle = sourceHandle;
+        }
+    }
+
+    private record Outcome(GNode node, DifyNodeResult result, DifyNodeExecutionRecord record,
+                           boolean abort, String errorMessage) {
+    }
+
+    private final ObjectMapper objectMapper;
+    private final DifyNodeRegistry registry;
+    private final DifyVariablePool variablePool;
+    private final DifyGraphConfig config;
+    private final Long runId;
+    private final String conversationId;
+    private final Long workspaceId;
+    private final String startNodeId;
+
+    private final Map<String, GNode> nodes = new LinkedHashMap<>();
+    private final List<GEdge> edges = new ArrayList<>();
+    private final Map<String, List<GEdge>> incoming = new LinkedHashMap<>();
+    private final Map<String, List<GEdge>> outgoing = new LinkedHashMap<>();
+
+    private final Set<String> ready = new LinkedHashSet<>();
+    private final Set<String> processed = new LinkedHashSet<>();
+    private final Set<String> skipped = new LinkedHashSet<>();
+
+    private final List<DifyNodeExecutionRecord> records = new ArrayList<>();
+    private final ObjectNode finalOutputs;
+
+    public DifyGraphEngine(JsonNode graph, DifyNodeRegistry registry, DifyVariablePool variablePool,
+                           ObjectMapper objectMapper) {
+        this(graph, registry, variablePool, objectMapper, DifyGraphConfig.defaults(), null, null);
+    }
+
+    public DifyGraphEngine(JsonNode graph, DifyNodeRegistry registry, DifyVariablePool variablePool,
+                           ObjectMapper objectMapper, DifyGraphConfig config, Long runId, String conversationId) {
+        this(graph, registry, variablePool, objectMapper, config, runId, conversationId, null);
+    }
+
+    public DifyGraphEngine(JsonNode graph, DifyNodeRegistry registry, DifyVariablePool variablePool,
+                           ObjectMapper objectMapper, DifyGraphConfig config, Long runId, String conversationId,
+                           Long workspaceId) {
+        this(graph, registry, variablePool, objectMapper, config, runId, conversationId, workspaceId, null);
+    }
+
+    public DifyGraphEngine(JsonNode graph, DifyNodeRegistry registry, DifyVariablePool variablePool,
+                           ObjectMapper objectMapper, DifyGraphConfig config, Long runId, String conversationId,
+                           Long workspaceId, String startNodeId) {
+        this.objectMapper = objectMapper;
+        this.registry = registry;
+        this.variablePool = variablePool;
+        this.config = config;
+        this.runId = runId;
+        this.conversationId = conversationId;
+        this.workspaceId = workspaceId;
+        this.startNodeId = startNodeId;
+        this.finalOutputs = objectMapper.createObjectNode();
+        loadGraph(graph);
+    }
+
+    public DifyRunResult run() {
+        ExecutorService executor = Executors.newFixedThreadPool(config.parallelism());
+        String abortMessage = null;
+        String failedNodeId = null;
+        int steps = 0;
+        try {
+            if (startNodeId != null && !startNodeId.isBlank()) {
+                enqueue(startNodeId);
+                incoming.getOrDefault(startNodeId, List.of()).forEach(edge -> edge.state = State.TAKEN);
+            } else {
+                nodes.keySet().stream()
+                        .filter(id -> incoming.getOrDefault(id, List.of()).isEmpty())
+                        .forEach(this::enqueue);
+            }
+
+            while (!ready.isEmpty()) {
+                if (++steps > config.maxSteps()) {
+                    abortMessage = "超过最大调度步数 " + config.maxSteps();
+                    break;
+                }
+                List<String> wave = new ArrayList<>(ready);
+                ready.clear();
+
+                List<CompletableFuture<Outcome>> futures = wave.stream()
+                        .map(id -> CompletableFuture.supplyAsync(() -> executeOne(id), executor))
+                        .toList();
+
+                boolean aborted = false;
+                for (CompletableFuture<Outcome> future : futures) {
+                    Outcome outcome = future.join();
+                    records.add(outcome.record());
+                    records.addAll(outcome.result().childRecords());
+                    if (outcome.abort()) {
+                        abortMessage = outcome.errorMessage();
+                        failedNodeId = outcome.record().nodeId();
+                        aborted = true;
+                        continue;
+                    }
+                    processed.add(outcome.node().id());
+                    writeOutputs(outcome.node(), outcome.result());
+                    processEdges(outcome.node(), outcome.result());
+                }
+                if (aborted) {
+                    break;
+                }
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        String state = abortMessage == null ? "COMPLETED" : "FAILED";
+        return new DifyRunResult(
+                state,
+                finalOutputs,
+                abortMessage,
+                List.copyOf(records),
+                List.copyOf(processed),
+                List.copyOf(skipped),
+                failedNodeId);
+    }
+
+    private void loadGraph(JsonNode graph) {
+        JsonNode nodeArray = graph.path("nodes");
+        JsonNode edgeArray = graph.path("edges");
+        if (!nodeArray.isArray() || !edgeArray.isArray()) {
+            throw new IllegalArgumentException("graph 必须包含 nodes 与 edges 数组");
+        }
+        for (JsonNode node : nodeArray) {
+            if (!node.path("parentId").asText("").isBlank()) {
+                continue;
+            }
+            String id = node.path("id").asText("");
+            JsonNode data = node.path("data");
+            String type = data.path("type").asText("");
+            DifyNode handler = registry.get(type);
+            nodes.put(id, new GNode(id, data, type, handler.executionType()));
+            incoming.put(id, new ArrayList<>());
+            outgoing.put(id, new ArrayList<>());
+        }
+        for (JsonNode edge : edgeArray) {
+            String source = edge.path("source").asText("");
+            String target = edge.path("target").asText("");
+            if (!nodes.containsKey(source) || !nodes.containsKey(target)) {
+                continue;
+            }
+            GEdge e = new GEdge(
+                    edge.path("id").asText(""),
+                    source,
+                    target,
+                    edge.path("sourceHandle").asText(""));
+            edges.add(e);
+            outgoing.computeIfAbsent(e.source, key -> new ArrayList<>()).add(e);
+            incoming.computeIfAbsent(e.target, key -> new ArrayList<>()).add(e);
+        }
+    }
+
+    private Outcome executeOne(String nodeId) {
+        GNode node = nodes.get(nodeId);
+        long start = System.currentTimeMillis();
+        DifyNode handler = registry.get(node.type());
+        DifyNodeContext context = new DifyNodeContext(
+                node.id(), node.type(), node.data(), variablePool, runId, conversationId, null, workspaceId);
+
+        int maxRetries = retryMax(node.data());
+        int retryCount = 0;
+        DifyNodeResult result = handler.execute(context);
+        while (result.status() == DifyNodeResult.Status.FAILED && retryCount < maxRetries) {
+            retryCount++;
+            sleep(Math.min(retryInterval(node.data()), config.retryIntervalCapMs()));
+            result = handler.execute(context);
+        }
+
+        String status;
+        if (result.status() == DifyNodeResult.Status.FAILED) {
+            String strategy = node.data().path("error_strategy").asText("");
+            if (strategy.isBlank()) {
+                status = "FAILED";
+                return abortOutcome(node, result, status, retryCount, start);
+            }
+            if ("default-value".equals(strategy)) {
+                result = DifyNodeResult.success(defaultValueOutputs(node.data()));
+                status = "SUCCEEDED";
+            } else if ("fail-branch".equals(strategy)) {
+                ObjectNode outputs = objectMapper.createObjectNode();
+                outputs.put("error_message", result.errorMessage() == null ? "" : result.errorMessage());
+                outputs.put("error_type", result.errorType() == null ? "" : result.errorType());
+                result = DifyNodeResult.success(outputs, "fail-branch");
+                status = "EXCEPTION";
+            } else {
+                return abortOutcome(node, result, "FAILED", retryCount, start);
+            }
+        } else {
+            status = result.status() == DifyNodeResult.Status.SKIPPED ? "SKIPPED" : "SUCCEEDED";
+        }
+
+        DifyNodeExecutionRecord record = new DifyNodeExecutionRecord(
+                node.id(), node.type(), status, result.outputs(), result.errorMessage(),
+                System.currentTimeMillis() - start, null, retryCount);
+        return new Outcome(node, result, record, false, null);
+    }
+
+    private Outcome abortOutcome(GNode node, DifyNodeResult result, String status, int retries, long start) {
+        DifyNodeExecutionRecord record = new DifyNodeExecutionRecord(
+                node.id(), node.type(), status, null, result.errorMessage(),
+                System.currentTimeMillis() - start, null, retries);
+        return new Outcome(node, result, record, true,
+                "节点 " + node.id() + " 失败且无可用错误策略: " + result.errorMessage());
+    }
+
+    private void writeOutputs(GNode node, DifyNodeResult result) {
+        if (result.outputs() == null) {
+            return;
+        }
+        result.outputs().fields().forEachRemaining(entry ->
+                variablePool.add(List.of(node.id(), entry.getKey()), entry.getValue()));
+        if (node.executionType() == DifyNodeExecutionType.RESPONSE
+                || "end".equals(node.type()) || "answer".equals(node.type())) {
+            result.outputs().fields().forEachRemaining(entry -> finalOutputs.set(entry.getKey(), entry.getValue()));
+        }
+    }
+
+    private void processEdges(GNode node, DifyNodeResult result) {
+        List<GEdge> outs = outgoing.getOrDefault(node.id(), List.of());
+        if (result.status() == DifyNodeResult.Status.SKIPPED) {
+            for (GEdge edge : outs) {
+                markSkipped(edge);
+            }
+            return;
+        }
+        if (node.executionType() == DifyNodeExecutionType.BRANCH) {
+            String handle = result.selectedHandle();
+            if (handle == null || handle.isBlank()) {
+                throw new IllegalStateException("分支节点 " + node.id() + " 未选择任何 handle");
+            }
+            for (GEdge edge : outs) {
+                if (handle.equals(edge.sourceHandle)) {
+                    markTaken(edge);
+                } else {
+                    markSkipped(edge);
+                }
+            }
+            return;
+        }
+        for (GEdge edge : outs) {
+            markTaken(edge);
+        }
+    }
+
+    private void markTaken(GEdge edge) {
+        edge.state = State.TAKEN;
+        if (isReady(edge.target)) {
+            enqueue(edge.target);
+        }
+    }
+
+    private void markSkipped(GEdge edge) {
+        edge.state = State.SKIPPED;
+        propagateSkip(edge.target);
+    }
+
+    /** 入边仍有 UNKNOWN 时停止；全部 SKIPPED 时跳过节点并继续向下传播；存在 TAKEN 时保持可执行。 */
+    private void propagateSkip(String nodeId) {
+        List<GEdge> in = incoming.getOrDefault(nodeId, List.of());
+        if (in.isEmpty()) {
+            return;
+        }
+        boolean unknown = false;
+        boolean taken = false;
+        for (GEdge edge : in) {
+            if (edge.state == State.UNKNOWN) {
+                unknown = true;
+            } else if (edge.state == State.TAKEN) {
+                taken = true;
+            }
+        }
+        if (unknown || taken || processed.contains(nodeId) || skipped.contains(nodeId)) {
+            return;
+        }
+        skipped.add(nodeId);
+        records.add(new DifyNodeExecutionRecord(nodeId, nodes.get(nodeId).type(), "SKIPPED",
+                null, null, 0, null, 0));
+        for (GEdge edge : outgoing.getOrDefault(nodeId, List.of())) {
+            markSkipped(edge);
+        }
+    }
+
+    private boolean isReady(String nodeId) {
+        if (processed.contains(nodeId) || skipped.contains(nodeId) || ready.contains(nodeId)) {
+            return false;
+        }
+        List<GEdge> in = incoming.getOrDefault(nodeId, List.of());
+        if (in.isEmpty()) {
+            return false;
+        }
+        boolean hasTaken = false;
+        for (GEdge edge : in) {
+            if (edge.state == State.UNKNOWN) {
+                return false;
+            }
+            if (edge.state == State.TAKEN) {
+                hasTaken = true;
+            }
+        }
+        return hasTaken;
+    }
+
+    private void enqueue(String nodeId) {
+        if (!processed.contains(nodeId) && !skipped.contains(nodeId)) {
+            ready.add(nodeId);
+        }
+    }
+
+    private ObjectNode defaultValueOutputs(JsonNode data) {
+        ObjectNode outputs = objectMapper.createObjectNode();
+        for (JsonNode item : data.path("default_value")) {
+            String key = item.path("key").asText("");
+            if (key.isBlank()) {
+                continue;
+            }
+            JsonNode value = item.path("value");
+            String type = item.path("type").asText("");
+            if (value.isTextual() && (type.startsWith("array") || "object".equals(type))) {
+                try {
+                    value = objectMapper.readTree(value.asText());
+                } catch (Exception ignored) {
+                    // keep original textual value when it is not valid JSON
+                }
+            }
+            outputs.set(key, value);
+        }
+        return outputs;
+    }
+
+    private static int retryMax(JsonNode data) {
+        JsonNode retry = data.path("retry_config");
+        if (!retry.path("enabled").asBoolean(false)) {
+            return 0;
+        }
+        return Math.max(0, retry.path("max_retries").asInt(0));
+    }
+
+    private static long retryInterval(JsonNode data) {
+        return Math.max(0, data.path("retry_config").path("retry_interval").asLong(0));
+    }
+
+    private void sleep(long millis) {
+        if (millis <= 0) {
+            return;
+        }
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}

@@ -1,0 +1,2222 @@
+<template>
+  <!-- 修改人:祝奔；时间：2026-12-09T03:44:33.736Z；修改原因/内容：第10步实现 Dify 专用工作流画布页面；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T03:45:14.052Z；修改原因/内容：修正 API 类型导入来源；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T03:47:53.978Z；修改原因/内容：修正事件签名、组件导入来源与可空数据访问；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T03:49:48.405Z；修改原因/内容：显式标注选中节点类型并保护可空 data；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T03:50:44.732Z；修改原因/内容：显式标注变量分组返回类型以消除深层类型推断；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T03:53:17.269Z；修改原因/内容：画布节点数组改用宽松类型规避 vue-flow 深层泛型推断；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T03:55:31.350Z；修改原因/内容：边数组同样改用宽松类型；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：默认卡片列表、创建入口、卡片悬浮操作菜单与仅 yml 文件导入；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T06:39:06.350Z；修改原因/内容：统一知识库风格卡片与按钮、移除页头说明、增加名称检索与分页；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T07:02:18.411Z；修改原因/内容：编辑页顶部居中显示名称、移除保存信息、画布与节点参照 Dify React Flow 呈现；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T07:12:36.884Z；修改原因/内容：连线改为曲线、画布右键添加节点、连线右键删除；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T07:52:09.317Z；修改原因/内容：精简右侧检查器并增加开始节点输入变量的弹框新增与编辑；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T08:18:44.902Z；修改原因/内容：参照 Dify 节点面板按节点类型展示并允许编辑对应属性；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T08:32:10.774Z；修改原因/内容：输入/输出变量由 JSON 文本框改为可增删编辑的列表；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T08:46:31.529Z；修改原因/内容：变量引用改为按节点标题检索上级节点变量，界面显示标题.字段、存储保持原 selector；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T09:35:08.204Z；修改原因/内容：移除顶部删除节点按钮，改为节点右键编辑/复制/删除；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T09:52:16.338Z；修改原因/内容：增加调试按钮与右侧对话式调试抽屉，按开始节点输入变量生成表单；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T10:06:41.275Z；修改原因/内容：调试前自动保存草稿并编译，仅在无错误诊断时打开抽屉；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T10:22:53.614Z；修改原因/内容：LLM 节点模型改为已启用模型下拉选择，温度限制 0-1 步长 0.1；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T10:34:27.896Z；修改原因/内容：模型下拉数据源改为 /models/active-model，显示 providerId/modelName；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T10:48:16.225Z；修改原因/内容：LLM 提示词消息支持插入上级节点输出变量引用；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T10:59:33.482Z；修改原因/内容：输出变量新增时生成默认唯一名称，避免空 key 被过滤导致新增无效；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T11:14:52.706Z；修改原因/内容：条件分支改为可视化条件编辑，支持常量与上级节点变量作为判断值；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T11:30:18.449Z；修改原因/内容：判断值增加变量/常量单选，修复常量值显示 [object Object]；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T11:38:07.912Z；修改原因/内容：修复判断符号下拉写入事件对象导致修改后不显示的问题；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T11:44:31.260Z；修改原因/内容：条件分支删除按钮文案调整为删除条件；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T11:50:12.338Z；修改原因/内容：删除按钮改为删除整个条件分支（case）；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T12:02:44.617Z；修改原因/内容：条件变量下拉增加新增变量入口，创建后自动选中；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T12:18:52.104Z；修改原因/内容：新增条件分支生成唯一 case_id 并补连线，判断值变量模式支持插入上级出参；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T12:32:19.756Z；修改原因/内容：判断值变量模式改为直接展示上级节点出参列表，移除新建开始变量入口；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T12:47:31.885Z；修改原因/内容：点击变量单选强制打开出参列表，并在无连线时展示画布其他节点变量；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T13:02:44.518Z；修改原因/内容：判断值变量模式改为下拉框选择上级节点输出，常量模式保持输入框；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T13:12:36.281Z；修改原因/内容：条件删除按钮恢复为仅删除当前条件，不影响整个分支；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T13:22:09.374Z；修改原因/内容：切换变量模式时写入变量引用初值，确保判断值渲染为下拉框；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T13:30:41.826Z；修改原因/内容：判断值变量下拉优先按已知上级节点输出解析回显；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-09T13:46:12.508Z；修改原因/内容：条件变量选择写入改用当前行索引，避免选择器串到旧条件；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-10T07:37:17.236Z；修改原因/内容：接入自定义节点缩放回调，拖拽后把节点宽高持久化到草稿 JSON；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-10T08:05:28.300Z；修改原因/内容：接入 iteration-start 加号按钮，弹框选择节点类型并追加迭代子节点；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-10T08:16:18.774Z；修改原因/内容：新建工作流保存含开始节点的初始草稿，首次进入直接显示画布；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-10T08:24:08.438Z；修改原因/内容：迭代节点属性参照 code 节点增加输入变量与输出变量编辑；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-10T08:33:40.161Z；修改原因/内容：迭代内节点的变量选择限定本迭代范围，并加入 item/index 默认变量；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-10T09:05:03.126Z；修改原因/内容：answer 节点回复内容支持插入上级输出变量引用；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-10T09:11:09.856Z；修改原因/内容：迭代输入改为上级数组变量选择器，避免 iterator_selector 为空导致运行失败；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-10T09:31:51.735Z；修改原因/内容：新增迭代输出变量配置，选择迭代内节点输出作为每次迭代结果；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-10T10:15:53.215Z；修改原因/内容：节点输出变量列表改用服务端真实输出键，避免引用不存在的 output；代码来源：AI生成 -->
+  <div class="mc-page-shell" @click="closeMenus">
+    <div class="mc-page-frame">
+      <div class="mc-page-inner dify-page">
+        <div class="mc-page-header dify-header">
+          <div v-if="view === 'list'" class="library-search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input
+              v-model="searchInput"
+              type="text"
+              :placeholder="t('difyWorkflow.searchPlaceholder')"
+              class="library-search-input"
+            />
+            <button v-if="searchInput" class="library-search-clear" @click="searchInput = ''">✕</button>
+          </div>
+          <div class="header-actions">
+            <button class="btn-ghost" @click="reload">{{ t('difyWorkflow.refresh') }}</button>
+            <template v-if="view === 'list'">
+              <button class="btn-ghost" @click="openGlobalImport">{{ t('difyWorkflow.import') }}</button>
+              <button class="btn-primary" @click="openCreate">{{ t('difyWorkflow.create') }}</button>
+            </template>
+            <button v-else class="btn-ghost" @click="backToList">{{ t('difyWorkflow.backToList') }}</button>
+          </div>
+        </div>
+
+        <div v-if="view === 'list'" class="card-list">
+          <div class="list-toolbar mc-surface-card">
+            <div class="library-count">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+              {{ t('difyWorkflow.defined', { count: filtered.length }) }}
+            </div>
+          </div>
+          <div class="workflow-cards">
+            <div
+              v-for="wf in pagedWorkflows"
+              :key="wf.id"
+              class="workflow-card mc-surface-card"
+              role="button"
+              tabindex="0"
+              @click="openWorkflow(wf)"
+              @keydown.enter.prevent="openWorkflow(wf)"
+              @keydown.space.prevent="openWorkflow(wf)"
+            >
+              <div class="card-top">
+                <div class="card-icon" :style="cardIconStyle(wf)">{{ cardInitial(wf) }}</div>
+                <span class="card-mode">{{ modeLabel(wf.mode) }}</span>
+              </div>
+              <div class="card-body">
+                <h3 class="card-name">{{ wf.name || t('difyWorkflow.unnamed') }}</h3>
+                <p class="card-desc" :class="{ 'card-desc--muted': !wf.description }">
+                  {{ wf.description || t('difyWorkflow.noDescription') }}
+                </p>
+              </div>
+              <div class="card-footer">
+                <div class="card-meta">
+                  <span>{{ t('difyWorkflow.lastModifiedBy') }}: {{ wf.updatedBy || t('difyWorkflow.notModified') }}</span>
+                  <span :title="formatTime(wf.updateTime)">{{ formatRelativeTime(wf.updateTime) }}</span>
+                </div>
+                <div class="card-menu-anchor" :class="{ 'menu-open': openMenuId === wf.id }" @click.stop>
+                  <button
+                    class="card-menu-trigger"
+                    :aria-label="t('difyWorkflow.moreActions')"
+                    @click.stop="toggleMenu(wf.id)"
+                  >⋯</button>
+                  <div v-if="openMenuId === wf.id" class="card-menu">
+                    <button @click.stop="editWorkflow(wf)">{{ t('difyWorkflow.actions.edit') }}</button>
+                    <button @click.stop="copyWorkflow(wf)">{{ t('difyWorkflow.actions.copy') }}</button>
+                    <button @click.stop="openCardImport(wf)">{{ t('difyWorkflow.actions.importDsl') }}</button>
+                    <button class="danger" @click.stop="deleteWorkflow(wf)">{{ t('difyWorkflow.actions.delete') }}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div v-if="!filtered.length" class="cards-empty mc-surface-card">
+              {{ searchInput ? t('difyWorkflow.noMatch') : t('difyWorkflow.listEmpty') }}
+            </div>
+          </div>
+          <div class="card-pager">
+            <McPagination
+              v-model:page="page"
+              v-model:size="size"
+              :total="filtered.length"
+              :sizes="[10, 20, 50]"
+            />
+          </div>
+        </div>
+
+        <div v-else-if="selected" class="dify-grid">
+          <section class="dify-editor">
+            <div class="editor-title-bar">
+              <div class="editor-title-name">{{ selected.name || t('difyWorkflow.unnamed') }}</div>
+              <div v-if="selected.description" class="editor-title-desc">{{ selected.description }}</div>
+            </div>
+            <header class="editor-header">
+              <div class="editor-actions">
+                <label class="canvas-add-picker">
+                  <span class="visually-hidden">{{ t('difyWorkflow.addNode') }}</span>
+                  <select :value="''" class="canvas-add-select" @change="onAddNode">
+                    <option value="" disabled>+ {{ t('difyWorkflow.addNode') }}</option>
+                    <option v-for="type in addableTypes" :key="type" :value="type">
+                      + {{ nodeTypeLabel(type) }}
+                    </option>
+                  </select>
+                </label>
+                <button class="btn-ghost" :disabled="busy" @click="saveDraft">{{ t('difyWorkflow.save') }}</button>
+                <button class="btn-ghost" :disabled="busy" @click="compile">{{ t('difyWorkflow.compile') }}</button>
+                <button class="btn-ghost" :disabled="busy" @click="openDebug">{{ t('difyWorkflow.debug') }}</button>
+                <button class="btn-primary" :disabled="busy" @click="exportDsl">{{ t('difyWorkflow.export') }}</button>
+              </div>
+            </header>
+
+            <div class="editor-stats">
+              <span>{{ t('difyWorkflow.nodes') }}: {{ nodes.length }}</span>
+              <span>{{ t('difyWorkflow.edges') }}: {{ edges.length }}</span>
+            </div>
+
+            <div class="dify-canvas-wrap">
+              <VueFlow
+                v-if="nodes.length"
+                ref="flowRef"
+                id="dify-canvas"
+                class="dify-canvas"
+                :nodes="nodes"
+                :edges="edges"
+                :node-types="nodeTypes"
+                :nodes-draggable="true"
+                :nodes-connectable="true"
+                :elements-selectable="true"
+                :pan-on-drag="true"
+                :zoom-on-scroll="true"
+                :min-zoom="0.25"
+                :max-zoom="1.8"
+                :default-edge-options="defaultEdgeOptions"
+                fit-view-on-init
+                @node-click="onNodeClick"
+                @node-drag-stop="onNodeDragStop"
+                @connect="onConnect"
+                @pane-click="onPaneClick"
+                @pane-context-menu="onPaneContextMenu"
+                @node-context-menu="onNodeContextMenu"
+                @edge-context-menu="onEdgeContextMenu"
+              >
+                <Background :gap="[14, 14]" :size="2" color="var(--mc-border-light)" />
+                <Controls show-zoom show-fit-view show-interactive />
+              </VueFlow>
+              <div v-else class="canvas-empty">{{ t('difyWorkflow.listEmpty') }}</div>
+              <div
+                v-if="canvasMenu"
+                class="canvas-context-menu"
+                :style="{ left: `${canvasMenu.x}px`, top: `${canvasMenu.y}px` }"
+                @click.stop
+                @contextmenu.prevent
+              >
+                <template v-if="canvasMenu.kind === 'add'">
+                  <div class="context-menu-title">{{ t('difyWorkflow.addNode') }}</div>
+                  <button v-for="type in addableTypes" :key="type" @click="addNodeAtMenu(type)">
+                    + {{ nodeTypeLabel(type) }}
+                  </button>
+                </template>
+                <template v-else-if="canvasMenu.kind === 'node'">
+                  <div class="context-menu-title">{{ t('difyWorkflow.properties') }}</div>
+                  <button @click="editNodeAtMenu">{{ t('difyWorkflow.editNode') }}</button>
+                  <button @click="copyNodeAtMenu">{{ t('difyWorkflow.copyNode') }}</button>
+                  <button class="danger" @click="deleteNodeAtMenu">{{ t('difyWorkflow.deleteNode') }}</button>
+                </template>
+                <template v-else>
+                  <div class="context-menu-title">{{ t('difyWorkflow.edgeActions') }}</div>
+                  <button class="danger" @click="deleteEdgeAtMenu">{{ t('difyWorkflow.deleteEdge') }}</button>
+                </template>
+              </div>
+            </div>
+
+            <div class="diagnostics">
+              <div class="diag-title">{{ t('difyWorkflow.diagnostics') }}</div>
+              <div v-if="!diagnostics.length" class="diag-empty">{{ t('difyWorkflow.noDiagnostics') }}</div>
+              <div v-for="(diag, i) in diagnostics" :key="i" class="diag-row" :class="diag.severity.toLowerCase()">
+                <span class="diag-code">[{{ diag.code }}]</span>
+                <span v-if="diag.nodeId" class="diag-node">{{ diag.nodeId }}</span>
+                <span class="diag-msg">{{ diag.message }}</span>
+              </div>
+            </div>
+          </section>
+
+          <aside v-if="selectedNode" class="dify-inspector">
+            <div class="inspector-title">{{ t('difyWorkflow.properties') }}</div>
+            <label class="field">
+              <span>{{ t('difyWorkflow.nodeTitle') }}</span>
+              <input v-model="selectedNodeTitle" @change="applyNodeMeta" />
+            </label>
+            <label class="field">
+              <span>{{ t('difyWorkflow.nodeType') }}</span>
+              <input :value="selectedNode.data?.nodeType" disabled />
+            </label>
+            <template v-if="selectedNode.data?.nodeType === 'start'">
+              <div class="inspector-title sub with-action">
+                <span>{{ t('difyWorkflow.startVariables') }}</span>
+                <button class="link-btn" @click="openAddVariable">+ {{ t('difyWorkflow.addVariable') }}</button>
+              </div>
+              <div v-if="!startVariables.length" class="diag-empty var-empty">{{ t('difyWorkflow.noVariables') }}</div>
+              <div v-for="(v, i) in startVariables" :key="`${v.variable}-${i}`" class="start-var-row" @click="openEditVariable(i)">
+                <div class="start-var-line">
+                  <span class="start-var-label">{{ v.label || t('difyWorkflow.unnamed') }}</span>
+                  <span class="start-var-type">{{ v.type === 'number' ? t('difyWorkflow.variableNumber') : t('difyWorkflow.variableString') }}</span>
+                </div>
+                <div class="start-var-meta">
+                  <code>{{ v.variable }}</code>
+                  <span v-if="v.required">{{ t('difyWorkflow.variableRequired') }}</span>
+                  <button class="row-delete" :title="t('difyWorkflow.deleteVariable')" @click.stop="deleteVariable(i)">✕</button>
+                </div>
+              </div>
+            </template>
+
+            <div class="inspector-title sub">{{ t('difyWorkflow.fields.desc') }}</div>
+            <textarea class="desc-input" rows="2" :value="nodeDescription" @change="onNodeDescriptionChange" />
+
+            <template v-if="nodeFields.length">
+              <div class="inspector-title sub">{{ t('difyWorkflow.properties') }}</div>
+              <template v-for="field in nodeFields" :key="field.path">
+                <label v-if="field.type === 'text' || field.type === 'number'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <input
+                    :type="field.type === 'number' ? 'number' : 'text'"
+                    :value="fieldValue(field)"
+                    :min="field.min"
+                    :max="field.max"
+                    :step="field.step"
+                    @change="onFieldInput(field, $event)"
+                  />
+                </label>
+                <label v-else-if="field.type === 'textarea'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <textarea rows="5" :value="fieldValue(field)" @change="onFieldInput(field, $event)" />
+                </label>
+                <label v-else-if="field.type === 'model'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <select :value="modelSelectValue()" @change="onModelSelect">
+                    <option value="" disabled>{{ t('difyWorkflow.fields.model') }}</option>
+                    <option v-for="opt in modelSelectOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                  </select>
+                </label>
+                <label v-else-if="field.type === 'select'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <select :value="fieldValue(field)" @change="onFieldInput(field, $event)">
+                    <option v-for="opt in field.options" :key="opt" :value="opt">{{ opt }}</option>
+                  </select>
+                </label>
+                <label v-else-if="field.type === 'boolean'" class="check-field">
+                  <input type="checkbox" :checked="Boolean(fieldValue(field))" @change="onFieldInput(field, $event)" />
+                  {{ t(`difyWorkflow.fields.${field.key}`) }}
+                </label>
+                <div v-else-if="field.type === 'vars'" class="var-editor">
+                  <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
+                  <div v-for="(row, idx) in variableRows(field)" :key="idx" class="var-editor-row">
+                    <input
+                      :value="row.__key ?? row.variable ?? row.name ?? ''"
+                      :placeholder="t('difyWorkflow.fields.fieldName')"
+                      @change="updateVariableRow(field, idx, isMapField(field) ? '__key' : 'variable', $event)"
+                    />
+                    <select
+                      :value="row.value_type ?? row.type ?? 'string'"
+                      @change="updateVariableRow(field, idx, isMapField(field) ? 'type' : 'value_type', $event)"
+                    >
+                      <option v-for="opt in variableTypeOptions" :key="opt" :value="opt">{{ opt }}</option>
+                    </select>
+                    <div v-if="!isMapField(field)" class="selector-combo">
+                      <input
+                        :value="selectorMenuIndex === idx ? selectorSearch : selectorLabel(row.value_selector)"
+                        :placeholder="t('difyWorkflow.fields.fieldSelector')"
+                        @focus="openSelectorMenu(field, idx)"
+                        @input="onSelectorSearch($event)"
+                        @click.stop
+                      />
+                      <div v-if="selectorMenuIndex === idx" class="selector-menu" @click.stop>
+                        <div v-if="!filteredSelectorOptions.length" class="diag-empty">{{ t('difyWorkflow.fields.noMatchingNodes') }}</div>
+                        <button
+                          v-for="opt in filteredSelectorOptions"
+                          :key="`${opt.nodeId}-${opt.field}`"
+                          :title="opt.label"
+                          @click="chooseSelectorOption(opt)"
+                        >{{ opt.label }}</button>
+                      </div>
+                    </div>
+                    <button class="row-delete" :title="t('difyWorkflow.deleteVariable')" @click="deleteVariableRow(field, idx)">✕</button>
+                  </div>
+                  <button class="link-btn" @click="addVariableRow(field)">+ {{ t('difyWorkflow.addVariable') }}</button>
+                </div>
+                <div v-else-if="field.type === 'selector'" class="selector-field">
+                  <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
+                  <div class="prompt-insert">
+                    <button class="link-btn" @click.stop="openPickMenu(field)">{{ t('difyWorkflow.fields.selectVariable') }}</button>
+                    <div v-if="pickMenuOpen && pickField?.path === field.path" class="selector-menu" @click.stop>
+                      <input
+                        v-model="pickSearch"
+                        :placeholder="t('difyWorkflow.fields.fieldSelector')"
+                        @keydown.esc="pickMenuOpen = false"
+                      />
+                      <div v-if="!filteredPickOptions.length" class="diag-empty">{{ t('difyWorkflow.fields.noMatchingNodes') }}</div>
+                      <button
+                        v-for="opt in filteredPickOptions"
+                        :key="`${opt.nodeId}-${opt.field}`"
+                        @click="choosePickOption(opt)"
+                      >{{ opt.label }}</button>
+                    </div>
+                  </div>
+                  <input class="selector-value" :value="selectorLabel(fieldValue(field))" disabled />
+                </div>
+                <div v-else-if="field.type === 'textWithVars'" class="template-editor">
+                  <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
+                  <div class="prompt-insert">
+                    <button class="link-btn" @click.stop="openAnswerVarMenu">{{ t('difyWorkflow.fields.insertVariable') }}</button>
+                    <div v-if="answerVarMenuOpen" class="selector-menu" @click.stop>
+                      <input
+                        v-model="answerVarSearch"
+                        :placeholder="t('difyWorkflow.fields.fieldSelector')"
+                        @keydown.esc="answerVarMenuOpen = false"
+                      />
+                      <div v-if="!filteredAnswerVarOptions.length" class="diag-empty">{{ t('difyWorkflow.fields.noMatchingNodes') }}</div>
+                      <button
+                        v-for="opt in filteredAnswerVarOptions"
+                        :key="`${opt.nodeId}-${opt.field}`"
+                        @click="insertAnswerVariable(field, opt)"
+                      >{{ opt.label }}</button>
+                    </div>
+                  </div>
+                  <textarea rows="6" :value="fieldValue(field)" @change="onFieldInput(field, $event)" @click.stop />
+                </div>
+                <div v-else-if="field.type === 'conditions'" class="condition-editor">
+                  <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
+                  <div v-for="(c, ci) in conditionCases(field)" :key="c.id ?? ci" class="condition-case">
+                    <div class="condition-case-title">{{ c.case_id || `${t('difyWorkflow.fields.cases')} ${ci + 1}` }}</div>
+                    <div v-for="(cond, idx) in (c.conditions ?? [])" :key="cond.id ?? idx" class="condition-row">
+                      <div class="selector-combo">
+                        <input
+                          :value="selectorLabel(cond.variable_selector)"
+                          :placeholder="t('difyWorkflow.fields.fieldSelector')"
+                          @focus="openConditionMenu('left', Number(ci), Number(idx))"
+                          @input="onConditionSearch($event)"
+                          @click.stop
+                        />
+                        <div
+                          v-if="conditionMenu?.kind === 'left' && conditionMenu.caseIndex === Number(ci) && conditionMenu.condIndex === Number(idx)"
+                          class="selector-menu"
+                          @click.stop
+                        >
+                          <input v-model="conditionSearch" :placeholder="t('difyWorkflow.fields.fieldSelector')" />
+                          <div v-if="!filteredConditionOptions.length" class="diag-empty">{{ t('difyWorkflow.fields.noMatchingNodes') }}</div>
+                          <button v-for="opt in filteredConditionOptions" :key="`${opt.nodeId}-${opt.field}`" @click="chooseConditionVariable(field, Number(ci), Number(idx), opt)">{{ opt.label }}</button>
+                        </div>
+                      </div>
+                      <select
+                        :value="cond.comparison_operator ?? '='"
+                        :title="t('difyWorkflow.fields.conditionOperator')"
+                        @change="onConditionOperatorChange(field, Number(ci), Number(idx), $event)"
+                      >
+                        <option v-for="op in conditionOperatorOptions" :key="op.value" :value="op.value">{{ op.label }}</option>
+                      </select>
+                      <div class="condition-value">
+                        <div class="value-mode" @click.stop>
+                          <label>
+                            <input
+                              type="radio"
+                              :name="`value-mode-${ci}-${idx}`"
+                              :checked="isVariableValue(cond.value)"
+                              @change="setConditionValueMode(field, Number(ci), Number(idx), 'variable')"
+                            />
+                            {{ t('difyWorkflow.fields.variable') }}
+                          </label>
+                          <label>
+                            <input
+                              type="radio"
+                              :name="`value-mode-${ci}-${idx}`"
+                              :checked="!isVariableValue(cond.value)"
+                              @change="setConditionValueMode(field, Number(ci), Number(idx), 'constant')"
+                            />
+                            {{ t('difyWorkflow.fields.constant') }}
+                          </label>
+                        </div>
+                        <select
+                          v-if="isVariableValue(cond.value)"
+                          :value="conditionValueSelectValue(cond.value)"
+                          :title="t('difyWorkflow.fields.selectUpstreamOutput')"
+                          @change="onConditionValueSelectChange(field, Number(ci), Number(idx), $event)"
+                        >
+                          <option value="" disabled>{{ t('difyWorkflow.fields.selectUpstreamOutput') }}</option>
+                          <option
+                            v-for="opt in selectorOptions"
+                            :key="`${opt.nodeId}-${opt.field}`"
+                            :value="opt.value"
+                          >{{ opt.label }}</option>
+                        </select>
+                        <input
+                          v-else
+                          :value="conditionValueText(cond.value)"
+                          :placeholder="t('difyWorkflow.fields.conditionValue')"
+                          @change="onConditionValueChange(field, Number(ci), Number(idx), $event)"
+                          @click.stop
+                        />
+                      </div>
+                      <button class="row-delete" :title="t('difyWorkflow.fields.deleteCondition')" @click="deleteCondition(field, Number(ci), Number(idx))">✕</button>
+                    </div>
+                    <button class="link-btn" @click="addCondition(field, Number(ci))">+ {{ t('difyWorkflow.fields.addCondition') }}</button>
+                  </div>
+                  <button class="link-btn" @click="addConditionCase(field)">+ {{ t('difyWorkflow.fields.addCase') }}</button>
+                </div>
+                <label v-else-if="field.type === 'json'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <textarea rows="4" :value="fieldJsonValue(field)" @change="onJsonFieldChange(field, $event)" />
+                </label>
+                <div v-else-if="field.type === 'prompts'" class="prompt-fields">
+                  <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
+                  <div v-for="(p, idx) in promptItems" :key="idx" class="prompt-item">
+                    <div class="prompt-item-head">
+                      <select :value="p.role" @change="updatePrompt(idx, 'role', $event)">
+                        <option value="system">system</option>
+                        <option value="user">user</option>
+                        <option value="assistant">assistant</option>
+                      </select>
+                      <div class="prompt-insert">
+                        <button class="link-btn" @click.stop="openPromptMenu(idx)">{{ t('difyWorkflow.fields.insertVariable') }}</button>
+                        <div v-if="promptMenuIndex === idx" class="selector-menu" @click.stop>
+                          <input
+                            v-model="promptSearch"
+                            :placeholder="t('difyWorkflow.fields.fieldSelector')"
+                            @keydown.esc="promptMenuIndex = null"
+                          />
+                          <div v-if="!filteredPromptOptions.length" class="diag-empty">{{ t('difyWorkflow.fields.noMatchingNodes') }}</div>
+                          <button
+                            v-for="opt in filteredPromptOptions"
+                            :key="`${opt.nodeId}-${opt.field}`"
+                            @click="insertPromptVariable(idx, opt)"
+                          >{{ opt.label }}</button>
+                        </div>
+                      </div>
+                      <button class="link-btn" @click="removePrompt(idx)">{{ t('difyWorkflow.fields.removePrompt') }}</button>
+                    </div>
+                    <textarea rows="3" :value="p.text" @change="updatePrompt(idx, 'text', $event)" />
+                  </div>
+                  <button class="link-btn" @click="addPrompt">+ {{ t('difyWorkflow.fields.addPrompt') }}</button>
+                </div>
+              </template>
+            </template>
+
+            <div class="inspector-title sub">{{ t('difyWorkflow.variables') }}</div>
+            <div class="var-groups">
+              <div v-for="group in groupedVariables" :key="group.key" class="var-group">
+                <div class="var-group-title">{{ group.label }}</div>
+                <button
+                  v-for="opt in group.options"
+                  :key="opt.selector"
+                  class="var-option"
+                  :title="t('difyWorkflow.copy')"
+                  @click="copySelector(opt.selector)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="createOpen" class="modal-backdrop" @click.self="createOpen = false">
+      <div class="modal">
+        <div class="modal-title">{{ t('difyWorkflow.createTitle') }}</div>
+        <label class="field">
+          <span>{{ t('difyWorkflow.nodeTitle') }}</span>
+          <input v-model="newWorkflow.name" :placeholder="t('difyWorkflow.namePlaceholder')" />
+        </label>
+        <label class="field">
+          <span>{{ t('difyWorkflow.descPlaceholder') }}</span>
+          <textarea v-model="newWorkflow.description" rows="4" />
+        </label>
+        <label class="field">
+          <span>{{ t('difyWorkflow.modeWorkflow') }}</span>
+          <select v-model="newWorkflow.mode">
+            <option value="workflow">{{ t('difyWorkflow.modeWorkflow') }}</option>
+            <option value="advanced-chat">{{ t('difyWorkflow.modeAdvancedChat') }}</option>
+          </select>
+        </label>
+        <div class="modal-actions">
+          <button class="btn-ghost" @click="createOpen = false">{{ t('difyWorkflow.cancel') }}</button>
+          <button class="btn-primary" :disabled="busy" @click="createWorkflow">{{ t('difyWorkflow.confirmCreate') }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="childNodeModalOpen" class="modal-backdrop" @click.self="childNodeModalOpen = false">
+      <div class="modal">
+        <div class="modal-title">{{ t('difyWorkflow.selectChildNode') }}</div>
+        <div class="child-node-list">
+          <button v-for="type in addableChildTypes" :key="type" class="child-node-option" @click="confirmAddChildNode(type)">
+            <span class="child-node-icon">{{ nodeTypeLabel(type).slice(0, 2) }}</span>
+            <span>{{ nodeTypeLabel(type) }}</span>
+          </button>
+        </div>
+        <div class="modal-actions">
+          <button class="btn-ghost" @click="childNodeModalOpen = false">{{ t('difyWorkflow.cancel') }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="importOpen" class="modal-backdrop" @click.self="importOpen = false">
+      <div class="modal">
+        <div class="modal-title">
+          {{ importTarget ? `${t('difyWorkflow.importFileTitle')} · ${importTarget.name}` : t('difyWorkflow.importTitle') }}
+        </div>
+        <div class="import-file-hint">{{ t('difyWorkflow.importFileHint') }}</div>
+        <label class="file-picker">
+          <input ref="fileInput" type="file" accept=".yml" @change="onImportFileChange" />
+          <span class="btn-ghost">{{ t('difyWorkflow.chooseFile') }}</span>
+        </label>
+        <div v-if="importFileName" class="file-name">{{ importFileName }}</div>
+        <div class="modal-actions">
+          <button class="btn-ghost" @click="importOpen = false">{{ t('difyWorkflow.cancel') }}</button>
+          <button class="btn-primary" :disabled="busy || !importYaml.trim()" @click="confirmImport">
+            {{ t('difyWorkflow.confirmImport') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="variableModalOpen" class="modal-backdrop" @click.self="variableModalOpen = false">
+      <div class="modal">
+        <div class="modal-title">
+          {{ editingVariableIndex === null ? t('difyWorkflow.addVariable') : t('difyWorkflow.editVariable') }}
+        </div>
+        <label class="field">
+          <span>{{ t('difyWorkflow.variableLabel') }}</span>
+          <input v-model="variableForm.label" />
+        </label>
+        <label class="field">
+          <span>{{ t('difyWorkflow.variableName') }}</span>
+          <input v-model="variableForm.variable" :placeholder="t('difyWorkflow.variableNamePlaceholder')" />
+        </label>
+        <label class="field">
+          <span>{{ t('difyWorkflow.variableType') }}</span>
+          <select v-model="variableForm.type">
+            <option value="string">{{ t('difyWorkflow.variableString') }}</option>
+            <option value="number">{{ t('difyWorkflow.variableNumber') }}</option>
+          </select>
+        </label>
+        <label class="check-field">
+          <input v-model="variableForm.required" type="checkbox" />
+          {{ t('difyWorkflow.variableRequired') }}
+        </label>
+        <div class="modal-actions">
+          <button class="btn-ghost" @click="variableModalOpen = false">{{ t('difyWorkflow.cancel') }}</button>
+          <button class="btn-primary" @click="saveVariable">{{ t('difyWorkflow.saveVariable') }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="debugOpen" class="debug-backdrop" @click.self="debugOpen = false">
+      <aside class="debug-drawer" @click.stop>
+        <div class="debug-header">
+          <div>
+            <div class="debug-title">{{ t('difyWorkflow.debugTitle') }}</div>
+            <div class="debug-hint">{{ t('difyWorkflow.debugHint') }}</div>
+          </div>
+          <button class="btn-ghost" @click="debugOpen = false">✕</button>
+        </div>
+        <div class="debug-chat">
+          <div v-for="(message, i) in debugMessages" :key="i" class="debug-message" :class="message.role">
+            <div class="debug-role">{{ message.role === 'user' ? 'User' : 'Assistant' }}</div>
+            <pre>{{ message.content }}</pre>
+          </div>
+          <div v-if="debugRunning" class="debug-message assistant">
+            <div class="debug-role">Assistant</div>
+            <pre>{{ t('difyWorkflow.debugRunning') }}</pre>
+          </div>
+        </div>
+        <div class="debug-form">
+          <div v-if="!debugVariables.length" class="diag-empty">{{ t('difyWorkflow.debugNoVariables') }}</div>
+          <label v-for="v in debugVariables" :key="String(v.variable)" class="field">
+            <span>{{ v.label || v.variable }}</span>
+            <input
+              v-if="v.type !== 'number'"
+              v-model="debugInputs[String(v.variable)]"
+              :placeholder="String(v.variable)"
+            />
+            <input
+              v-else
+              v-model.number="debugInputs[String(v.variable)]"
+              type="number"
+              :placeholder="String(v.variable)"
+            />
+          </label>
+          <div class="debug-actions">
+            <button class="btn-ghost" @click="debugOpen = false">{{ t('difyWorkflow.cancel') }}</button>
+            <button class="btn-primary" :disabled="debugRunning" @click="sendDebug">{{ t('difyWorkflow.debugSend') }}</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div v-if="toast" class="toast">{{ toast }}</div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, markRaw, onMounted, provide, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { VueFlow, type Connection, type Node } from '@vue-flow/core'
+import { Background } from '@vue-flow/background'
+import { Controls } from '@vue-flow/controls'
+import '@vue-flow/core/dist/style.css'
+import '@vue-flow/core/dist/theme-default.css'
+import '@vue-flow/controls/dist/style.css'
+import DifyNode from '@/components/dify/DifyNode.vue'
+import { mcConfirm } from '@/components/common/useConfirm'
+import McPagination from '@/components/common/McPagination.vue'
+import { kbAccent, kbAccentFg, kbInitial, relativeTime } from '@/views/Wiki/utils/kbVisual'
+import {
+  addIterationChildToGraph,
+  addNodeToGraph,
+  buildGraph,
+  connectNodes,
+  copyNodeInGraph,
+  deleteEdgeFromGraph,
+  deleteNodeFromGraph,
+  difyNodeAddChildKey,
+  difyNodeResizeKey,
+  graphToJson,
+  listVariableOptions,
+  nodeOutputKeys,
+  type DifyNodeData,
+  type VariableOption,
+} from '@/composables/useDifyGraph'
+import {
+  difyWorkflowApi,
+  modelApi,
+  type DifyCompileResult,
+  type DifyImportDiagnostic,
+  type DifyRunExecutionResponse,
+  type DifyWorkflowSummary,
+} from '@/api'
+
+const { t, locale } = useI18n()
+
+type ViewMode = 'list' | 'editor'
+
+const view = ref<ViewMode>('list')
+const searchInput = ref('')
+const page = ref(1)
+const size = ref(10)
+const workflows = ref<DifyWorkflowSummary[]>([])
+const selectedId = ref<number | null>(null)
+const selected = ref<DifyWorkflowSummary | null>(null)
+const draftJson = ref('')
+const nodes = ref<any[]>([])
+const edges = ref<any[]>([])
+const selectedNodeId = ref<string | null>(null)
+const diagnostics = ref<DifyImportDiagnostic[]>([])
+const busy = ref(false)
+const toast = ref('')
+const openMenuId = ref<number | null>(null)
+const flowRef = ref<any>(null)
+const canvasMenu = ref<{
+  kind: 'add' | 'edge' | 'node'
+  x: number
+  y: number
+  edgeId?: string
+  nodeId?: string
+  position?: { x: number; y: number }
+} | null>(null)
+const createOpen = ref(false)
+const newWorkflow = ref({ name: '', description: '', mode: 'workflow' })
+const importOpen = ref(false)
+const importTarget = ref<DifyWorkflowSummary | null>(null)
+const importFileName = ref('')
+const importYaml = ref('')
+const fileInput = ref<HTMLInputElement | null>(null)
+const selectedNodeTitle = ref('')
+const variableModalOpen = ref(false)
+const editingVariableIndex = ref<number | null>(null)
+const variableForm = ref({ label: '', variable: '', type: 'string', required: true })
+const selectorMenuIndex = ref<number | null>(null)
+const selectorField = ref<NodeField | null>(null)
+const selectorSearch = ref('')
+const promptMenuIndex = ref<number | null>(null)
+const promptSearch = ref('')
+const answerVarMenuOpen = ref(false)
+const answerVarSearch = ref('')
+const pickField = ref<NodeField | null>(null)
+const pickMenuOpen = ref(false)
+const pickSearch = ref('')
+const conditionMenu = ref<{ kind: 'left' | 'value'; caseIndex: number; condIndex: number } | null>(null)
+const conditionSearch = ref('')
+const variableTargetNodeId = ref<string | null>(null)
+const debugOpen = ref(false)
+const debugRunning = ref(false)
+const debugInputs = ref<Record<string, any>>({})
+const debugMessages = ref<Array<{ role: 'user' | 'assistant'; content: string }>>([])
+const modelOptions = ref<Array<{ provider: string; modelName: string; label: string; value: string }>>([])
+const childNodeTarget = ref<{ iterationId: string; startNodeId: string } | null>(null)
+const childNodeModalOpen = ref(false)
+
+// 自定义节点缩放：拖动中只改画布尺寸，松手后同步草稿，避免频繁重建图导致手柄丢失。
+provide(difyNodeResizeKey, ({ id, width, height, persist }) => {
+  const node = nodes.value.find((n) => String(n.id) === String(id))
+  if (!node) return
+  const style = (node.style && typeof node.style === 'object' && !Array.isArray(node.style))
+    ? node.style as Record<string, any>
+    : {}
+  style.width = `${width}px`
+  style.height = `${height}px`
+  node.style = style
+  // 同步 VueFlow 内部节点，保证缩放过程中连线锚点跟随，而不必重建整张图。
+  flowRef.value?.updateNode?.(String(id), { style: { ...style } })
+  if (node.data?.raw) {
+    node.data.raw.width = width
+    node.data.raw.height = height
+  }
+  if (persist) draftJson.value = graphToJson(nodes.value, edges.value, draftJson.value)
+})
+
+provide(difyNodeAddChildKey, ({ iterationId, startNodeId }) => {
+  childNodeTarget.value = { iterationId, startNodeId }
+  childNodeModalOpen.value = true
+})
+
+const nodeTypes = { dify: markRaw(DifyNode) }
+const defaultEdgeOptions = { type: 'default' as const, style: { stroke: 'var(--mc-border)', strokeWidth: 2 } }
+const addableTypes = ['start', 'end', 'answer', 'llm', 'if-else', 'code', 'http-request', 'template-transform', 'iteration']
+const addableChildTypes = addableTypes.filter((type) => type !== 'start' && type !== 'iteration')
+
+const selectedNode = computed<any | null>(
+  () => nodes.value.find((n) => n.id === selectedNodeId.value) ?? null)
+
+interface VariableGroup {
+  key: string
+  label: string
+  options: VariableOption[]
+}
+
+const groupedVariables = computed<VariableGroup[]>(() => {
+  const groups = new Map<string, VariableGroup>()
+  const labels: Record<string, string> = {
+    upstream: t('difyWorkflow.upstream'),
+    system: t('difyWorkflow.system'),
+    environment: t('difyWorkflow.environment'),
+    conversation: t('difyWorkflow.conversation'),
+  }
+  listVariableOptions(draftJson.value, selectedNodeId.value ?? undefined).forEach((opt) => {
+    if (!groups.has(opt.group)) groups.set(opt.group, { key: opt.group, label: labels[opt.group] ?? opt.group, options: [] })
+    groups.get(opt.group)!.options.push(opt)
+  })
+  return Array.from(groups.values())
+})
+
+const startVariables = computed<Array<Record<string, any>>>(() => {
+  const raw = selectedNode.value?.data?.raw?.data
+  return Array.isArray(raw?.variables) ? raw.variables : []
+})
+
+type NodeFieldType = 'text' | 'number' | 'boolean' | 'textarea' | 'select' | 'model' | 'json' | 'vars' | 'prompts' | 'textWithVars' | 'selector' | 'conditions'
+interface NodeField {
+  key: string
+  path: string
+  type: NodeFieldType
+  options?: string[]
+  min?: number
+  max?: number
+  step?: number
+}
+
+// 按 Dify 节点面板梳理的可编辑属性；json 类型表示该字段本身是结构化对象/数组。
+const NODE_FIELDS: Record<string, NodeField[]> = {
+  llm: [
+    { key: 'model', path: 'model.name', type: 'model' },
+    { key: 'temperature', path: 'completion_params.temperature', type: 'number', min: 0, max: 1, step: 0.1 },
+    { key: 'promptTemplate', path: 'prompt_template', type: 'prompts' },
+    { key: 'structuredOutput', path: 'structured_output_enabled', type: 'boolean' },
+  ],
+  code: [
+    { key: 'codeLanguage', path: 'code_language', type: 'select', options: ['python3', 'javascript', 'typescript'] },
+    { key: 'code', path: 'code', type: 'textarea' },
+    { key: 'inputVars', path: 'variables', type: 'vars' },
+    { key: 'outputVars', path: 'outputs', type: 'vars' },
+  ],
+  'http-request': [
+    { key: 'method', path: 'method', type: 'select', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
+    { key: 'url', path: 'url', type: 'text' },
+    { key: 'headers', path: 'headers', type: 'json' },
+    { key: 'params', path: 'params', type: 'json' },
+    { key: 'body', path: 'body', type: 'json' },
+  ],
+  'if-else': [{ key: 'cases', path: 'cases', type: 'conditions' }],
+  'knowledge-retrieval': [
+    { key: 'datasetIds', path: 'dataset_ids', type: 'json' },
+    { key: 'queryVariable', path: 'query_variable_selector', type: 'json' },
+    { key: 'retrievalMode', path: 'retrieval_mode', type: 'select', options: ['single', 'multiple'] },
+    { key: 'topK', path: 'multiple_retrieval_config.top_k', type: 'number' },
+    { key: 'scoreThreshold', path: 'multiple_retrieval_config.score_threshold', type: 'number' },
+  ],
+  'template-transform': [
+    { key: 'template', path: 'template', type: 'textarea' },
+    { key: 'inputVars', path: 'variables', type: 'vars' },
+  ],
+  iteration: [
+    { key: 'iteratorInput', path: 'iterator_selector', type: 'selector' },
+    { key: 'iterationOutput', path: 'output_selector', type: 'selector' },
+    { key: 'parallel', path: 'is_parallel', type: 'boolean' },
+    { key: 'parallelNums', path: 'parallel_nums', type: 'number' },
+    { key: 'errorMethod', path: 'error_handle_mode', type: 'select', options: ['continue-on-error', 'abort'] },
+    { key: 'flattenOutput', path: 'flatten_output', type: 'boolean' },
+    { key: 'inputVars', path: 'variables', type: 'vars' },
+    { key: 'outputVars', path: 'outputs', type: 'vars' },
+  ],
+  tool: [
+    { key: 'toolName', path: 'tool_name', type: 'text' },
+    { key: 'toolParams', path: 'tool_parameters', type: 'json' },
+  ],
+  answer: [
+    { key: 'answer', path: 'answer', type: 'textWithVars' },
+    { key: 'inputVars', path: 'variables', type: 'vars' },
+  ],
+  end: [{ key: 'outputs', path: 'outputs', type: 'vars' }],
+}
+
+const nodeFields = computed<NodeField[]>(() => NODE_FIELDS[selectedNode.value?.data?.nodeType] ?? [])
+
+function rawNodeData(): Record<string, any> {
+  return (selectedNode.value?.data?.raw?.data ?? {}) as Record<string, any>
+}
+
+const nodeDescription = computed(() => String(rawNodeData().desc ?? ''))
+
+const promptItems = computed<Array<Record<string, any>>>(() => {
+  const prompts = rawNodeData().prompt_template
+  return Array.isArray(prompts) ? prompts : []
+})
+
+const selectedIterationId = computed<string | null>(() => {
+  const node = selectedNode.value
+  const parentId = node ? String(node.data?.raw?.parentId ?? node.parentNode ?? '') : ''
+  return parentId || null
+})
+
+// 迭代内节点的候选变量范围仅限同一迭代容器，迭代入口标记不提供输出变量。
+const iterationScopeNodes = computed<any[] | null>(() => {
+  const iterationId = selectedIterationId.value
+  if (!iterationId) return null
+  return nodes.value.filter((n) => String(n.data?.raw?.parentId ?? n.parentNode ?? '') === String(iterationId)
+    && n.data?.nodeType !== 'iteration-start')
+})
+
+const upstreamNodes = computed<any[]>(() => {
+  if (!selectedNodeId.value) return []
+  const scopeNodes = iterationScopeNodes.value
+  const allowed = scopeNodes ? new Set(scopeNodes.map((n) => String(n.id))) : null
+  const found = new Set<string>()
+  let frontier = [String(selectedNodeId.value)]
+  while (frontier.length) {
+    const next: string[] = []
+    edges.value.forEach((edge: any) => {
+      if (frontier.includes(String(edge.target)) && !found.has(String(edge.source))) {
+        if (allowed && !allowed.has(String(edge.source))) return
+        found.add(String(edge.source))
+        next.push(String(edge.source))
+      }
+    })
+    frontier = next
+  }
+  const candidatePool = scopeNodes ?? nodes.value
+  const upstream = candidatePool.filter((n) => found.has(String(n.id)))
+  // 新建节点可能尚未连线；此时退化为展示同范围内其他节点，保证变量列表可用。
+  if (!upstream.length) return candidatePool.filter((n) => String(n.id) !== String(selectedNodeId.value))
+  return upstream
+})
+
+function nodeOutputFields(node: any): string[] {
+  return nodeOutputKeys((node?.data?.raw ?? {}) as any)
+}
+
+interface SelectorOption {
+  nodeId: string
+  nodeTitle: string
+  field: string
+  label: string
+  value: string[]
+}
+
+const selectorOptions = computed<SelectorOption[]>(() => {
+  const list: SelectorOption[] = []
+  upstreamNodes.value.forEach((node) => {
+    const nodeId = String(node.id)
+    const nodeTitle = String(node.data?.title || node.data?.raw?.data?.title || nodeId)
+    nodeOutputFields(node).forEach((field) => {
+      list.push({ nodeId, nodeTitle, field, label: `${nodeTitle}.${field}`, value: [nodeId, field] })
+    })
+  })
+  const iterationId = selectedIterationId.value
+  if (iterationId) {
+    const parent = nodes.value.find((n) => String(n.id) === String(iterationId))
+    const nodeTitle = String(parent?.data?.title || parent?.data?.raw?.data?.title || iterationId)
+    // 迭代默认变量置顶：item 为当次迭代数据，index 为迭代次数下标。
+    const defaults = ['item', 'index'].map((field) => ({
+      nodeId: String(iterationId), nodeTitle, field, label: `${nodeTitle}.${field}`, value: [String(iterationId), field],
+    }))
+    list.unshift(...defaults)
+  }
+  return list
+})
+
+const filteredSelectorOptions = computed<SelectorOption[]>(() => {
+  const q = selectorSearch.value.trim().toLowerCase()
+  if (!q) return selectorOptions.value
+  return selectorOptions.value.filter((opt) => opt.label.toLowerCase().includes(q))
+})
+
+const conditionOperatorOptions = computed(() => [
+  { value: '=', label: t('difyWorkflow.fields.opEqual') },
+  { value: '≠', label: t('difyWorkflow.fields.opNotEqual') },
+  { value: '>', label: t('difyWorkflow.fields.opGreater') },
+  { value: '<', label: t('difyWorkflow.fields.opLess') },
+  { value: '≥', label: t('difyWorkflow.fields.opGreaterEqual') },
+  { value: '≤', label: t('difyWorkflow.fields.opLessEqual') },
+  { value: 'empty', label: t('difyWorkflow.fields.opEmpty') },
+  { value: 'not empty', label: t('difyWorkflow.fields.opNotEmpty') },
+])
+
+const filteredConditionOptions = computed<SelectorOption[]>(() => {
+  const q = conditionSearch.value.trim().toLowerCase()
+  if (!q) return selectorOptions.value
+  return selectorOptions.value.filter((opt) => opt.label.toLowerCase().includes(q))
+})
+
+const filteredPromptOptions = computed<SelectorOption[]>(() => {
+  const q = promptSearch.value.trim().toLowerCase()
+  if (!q) return selectorOptions.value
+  return selectorOptions.value.filter((opt) => opt.label.toLowerCase().includes(q))
+})
+
+const filteredAnswerVarOptions = computed<SelectorOption[]>(() => {
+  const q = answerVarSearch.value.trim().toLowerCase()
+  if (!q) return selectorOptions.value
+  return selectorOptions.value.filter((opt) => opt.label.toLowerCase().includes(q))
+})
+
+// 迭代输出只能取迭代容器内部节点的输出变量，不能取迭代外部节点。
+const iterationChildVariableOptions = computed<SelectorOption[]>(() => {
+  const iterationId = selectedNodeId.value
+  if (!iterationId) return []
+  const children = nodes.value.filter((n) => String(n.data?.raw?.parentId ?? n.parentNode ?? '') === String(iterationId)
+    && n.data?.nodeType !== 'iteration-start')
+  const list: SelectorOption[] = []
+  children.forEach((node) => {
+    const nodeId = String(node.id)
+    const nodeTitle = String(node.data?.title || node.data?.raw?.data?.title || nodeId)
+    nodeOutputFields(node).forEach((field) => {
+      list.push({ nodeId, nodeTitle, field, label: `${nodeTitle}.${field}`, value: [nodeId, field] })
+    })
+  })
+  return list
+})
+
+const filteredPickOptions = computed<SelectorOption[]>(() => {
+  const source = pickField.value?.path === 'output_selector'
+    ? iterationChildVariableOptions.value
+    : selectorOptions.value
+  const q = pickSearch.value.trim().toLowerCase()
+  return q ? source.filter((opt) => opt.label.toLowerCase().includes(q)) : source
+})
+
+function selectorLabel(selector: any): string {
+  if (!Array.isArray(selector) || !selector.length) return ''
+  const nodeId = String(selector[0])
+  const node = nodes.value.find((n) => String(n.id) === nodeId)
+  const title = node?.data?.title || node?.data?.raw?.data?.title || nodeId
+  return [title, ...selector.slice(1).map((part) => String(part))].join('.')
+}
+
+function openSelectorMenu(field: NodeField, index: number) {
+  selectorField.value = field
+  selectorMenuIndex.value = index
+  selectorSearch.value = selectorLabel(variableRows(field)[index]?.value_selector) || ''
+}
+
+function onSelectorSearch(event: Event) {
+  selectorSearch.value = (event.target as HTMLInputElement).value
+}
+
+function chooseSelectorOption(option: SelectorOption) {
+  const field = selectorField.value
+  const index = selectorMenuIndex.value
+  if (!field || index === null) return
+  const rows = variableRows(field)
+  if (!rows[index]) return
+  rows[index] = { ...rows[index], value_selector: [...option.value] }
+  saveVariableRows(field, rows)
+  selectorMenuIndex.value = null
+  selectorField.value = null
+}
+
+function conditionCases(field: NodeField): Array<Record<string, any>> {
+  const cases = getByPath(rawNodeData(), field.path)
+  return Array.isArray(cases) ? cases.map((c) => ({ ...c })) : []
+}
+
+function saveConditionCases(field: NodeField, cases: Array<Record<string, any>>) {
+  const data = { ...rawNodeData() }
+  setByPath(data, field.path, cases)
+  writeNodeData(data)
+}
+
+function updateCondition(field: NodeField, caseIndex: number, condIndex: number, key: string, value: any) {
+  const cases = conditionCases(field)
+  const conditions = Array.isArray(cases[caseIndex]?.conditions) ? [...cases[caseIndex].conditions] : []
+  if (!conditions[condIndex]) return
+  conditions[condIndex] = { ...conditions[condIndex], [key]: value }
+  cases[caseIndex] = { ...cases[caseIndex], conditions }
+  saveConditionCases(field, cases)
+}
+
+function addCondition(field: NodeField, caseIndex: number) {
+  const cases = conditionCases(field)
+  const conditions = Array.isArray(cases[caseIndex]?.conditions) ? [...cases[caseIndex].conditions] : []
+  conditions.push({ id: `cond_${Date.now()}`, variable_selector: [], comparison_operator: '=', value: '', value_type: 'string' })
+  cases[caseIndex] = { ...cases[caseIndex], conditions }
+  saveConditionCases(field, cases)
+}
+
+function deleteCondition(field: NodeField, caseIndex: number, condIndex: number) {
+  const cases = conditionCases(field)
+  const conditions = Array.isArray(cases[caseIndex]?.conditions) ? [...cases[caseIndex].conditions] : []
+  conditions.splice(condIndex, 1)
+  cases[caseIndex] = { ...cases[caseIndex], conditions }
+  saveConditionCases(field, cases)
+}
+
+function addConditionCase(field: NodeField) {
+  const cases = conditionCases(field)
+  const caseId = `case_${Date.now()}`
+  cases.push({
+    id: caseId,
+    case_id: caseId,
+    logical_operator: 'and',
+    conditions: [{ id: `cond_${Date.now()}`, variable_selector: [], comparison_operator: '=', value: '', value_type: 'string' }],
+  })
+  saveConditionCases(field, cases)
+
+  const nodeId = selectedNodeId.value
+  if (!nodeId) return
+  const firstCaseId = String(cases[0]?.case_id ?? '')
+  const sourceEdge = edges.value.find((e: any) => String(e.source) === String(nodeId) && String(e.sourceHandle ?? '') === firstCaseId)
+  if (!sourceEdge) return
+  draftJson.value = connectNodes(draftJson.value, {
+    source: String(nodeId),
+    sourceHandle: caseId,
+    target: String(sourceEdge.target),
+    targetHandle: sourceEdge.targetHandle ?? 'target',
+  } as Connection)
+}
+
+function isVariableValue(value: any): boolean {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return text.startsWith('{{#') && text.endsWith('#}}')
+}
+
+function parseConditionVariable(value: any): [string, string] | null {
+  if (!isVariableValue(value)) return null
+  const inner = String(value).trim().slice(3, -3)
+  const match = selectorOptions.value.find((opt) => inner === `${opt.nodeId}.${opt.field}`)
+  if (match) return [match.nodeId, match.field]
+  const parts = inner.split('.')
+  const nodeId = parts.shift() ?? ''
+  return nodeId ? [nodeId, parts.join('.')] : null
+}
+
+function conditionValueText(value: any): string {
+  const parsed = parseConditionVariable(value)
+  if (parsed) return selectorLabel(parsed)
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'object') {
+    try { return JSON.stringify(value) } catch { return String(value) }
+  }
+  return String(value)
+}
+
+function onConditionOperatorChange(field: NodeField, caseIndex: number, condIndex: number, event: Event) {
+  updateCondition(field, caseIndex, condIndex, 'comparison_operator', (event.target as HTMLSelectElement).value)
+}
+
+function conditionValueSelectValue(value: any): string {
+  const parsed = parseConditionVariable(value)
+  // 修改人:祝奔；时间：2026-12-10T07:37:17.236Z；修改原因/内容：变量引用解析失败时返回空串，避免下拉框选中值访问空对象；代码来源：AI生成
+  return parsed?.[0] ?? ''
+}
+
+function onConditionValueSelectChange(field: NodeField, caseIndex: number, condIndex: number, event: Event) {
+  const raw = (event.target as HTMLSelectElement).value
+  if (!raw) return
+  try {
+    const [nodeId, fieldName] = raw.split(",") as string[]
+    if (!nodeId || !fieldName) return
+    updateCondition(field, caseIndex, condIndex, 'value', `{{#${nodeId},${fieldName}#}}`)
+  } catch {
+    // 非法选项直接忽略
+  }
+}
+
+function onConditionValueChange(field: NodeField, caseIndex: number, condIndex: number, event: Event) {
+  updateCondition(field, caseIndex, condIndex, 'value', (event.target as HTMLInputElement).value)
+}
+
+function setConditionValueMode(field: NodeField, caseIndex: number, condIndex: number, mode: 'constant' | 'variable') {
+  const cases = conditionCases(field)
+  const conditions = Array.isArray(cases[caseIndex]?.conditions) ? [...cases[caseIndex].conditions] : []
+  const current = conditions[condIndex]?.value
+  if (mode === 'variable' && !isVariableValue(current)) {
+    const first = selectorOptions.value[0]
+    conditions[condIndex] = {
+      ...conditions[condIndex],
+      value: first ? `{{#${first.nodeId}.${first.field}#}}` : '{{#.#}}',
+    }
+  } else if (mode === 'constant' && isVariableValue(current)) {
+    conditions[condIndex] = { ...conditions[condIndex], value: '' }
+  }
+  cases[caseIndex] = { ...cases[caseIndex], conditions }
+  saveConditionCases(field, cases)
+}
+
+function onConditionSearch(event: Event) {
+  conditionSearch.value = (event.target as HTMLInputElement).value
+}
+
+function openConditionMenu(kind: 'left' | 'value', caseIndex: number, condIndex: number, force = false) {
+  const same = conditionMenu.value?.kind === kind
+    && conditionMenu.value.caseIndex === caseIndex
+    && conditionMenu.value.condIndex === condIndex
+  conditionMenu.value = force || !same ? { kind, caseIndex, condIndex } : null
+  conditionSearch.value = ''
+}
+
+function chooseConditionVariable(field: NodeField, caseIndex: number, condIndex: number, option: SelectorOption) {
+  updateCondition(field, caseIndex, condIndex, 'variable_selector', [...option.value])
+  conditionMenu.value = null
+  conditionSearch.value = ''
+}
+
+const variableTypeOptions = ['string', 'number', 'boolean', 'object', 'array[string]', 'array[object]', 'array[number]']
+
+function isMapField(field: NodeField): boolean {
+  const value = getByPath(rawNodeData(), field.path)
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function variableRows(field: NodeField): Array<Record<string, any>> {
+  const value = getByPath(rawNodeData(), field.path)
+  if (Array.isArray(value)) return value.map((v) => ({ ...v }))
+  if (value && typeof value === 'object') {
+    return Object.entries(value).map(([key, val]: [string, any]) => ({
+      __key: key,
+      name: key,
+      variable: key,
+      type: val?.type ?? 'string',
+      children: val?.children ?? null,
+    }))
+  }
+  return []
+}
+
+function saveVariableRows(field: NodeField, rows: Array<Record<string, any>>) {
+  const data = { ...rawNodeData() }
+  const current = getByPath(data, field.path)
+  if (current && typeof current === 'object' && !Array.isArray(current)) {
+    const obj: Record<string, any> = {}
+    rows.forEach((row) => {
+      const key = String(row.__key ?? row.name ?? row.variable ?? '').trim()
+      if (!key) return
+      obj[key] = { ...(current[key] ?? {}), type: row.type ?? 'string', children: row.children ?? null }
+    })
+    setByPath(data, field.path, obj)
+  } else {
+    setByPath(data, field.path, rows.map((row) => {
+      const copy = { ...row }
+      delete copy.__key
+      return copy
+    }))
+  }
+  writeNodeData(data)
+}
+
+function updateVariableRow(field: NodeField, index: number, key: string, event: Event) {
+  const rows = variableRows(field)
+  if (!rows[index]) return
+  rows[index] = { ...rows[index], [key]: (event.target as HTMLInputElement | HTMLSelectElement).value }
+  saveVariableRows(field, rows)
+}
+
+function nextVariableName(rows: Array<Record<string, any>>): string {
+  const used = new Set(rows.map((r) => String(r.__key ?? r.variable ?? r.name ?? '')))
+  let i = 1
+  while (used.has(`output_${i}`)) i += 1
+  return `output_${i}`
+}
+
+function addVariableRow(field: NodeField) {
+  const rows = variableRows(field)
+  const name = nextVariableName(rows)
+  rows.push(isMapField(field)
+    ? { __key: name, name, type: 'string', children: null }
+    : { variable: name, value_type: 'string', value_selector: [] })
+  saveVariableRows(field, rows)
+}
+
+function deleteVariableRow(field: NodeField, index: number) {
+  const rows = variableRows(field)
+  rows.splice(index, 1)
+  saveVariableRows(field, rows)
+}
+
+const debugVariables = computed<Array<Record<string, any>>>(() => {
+  const start = nodes.value.find((n) => n.data?.nodeType === 'start')
+  const variables = start?.data?.raw?.data?.variables
+  return Array.isArray(variables) ? variables : []
+})
+
+const modelSelectOptions = computed(() => {
+  const list = [...modelOptions.value]
+  const model = getByPath(rawNodeData(), 'model') ?? {}
+  const provider = String(model.provider ?? '')
+  const name = String(model.name ?? '')
+  if (provider && name && !list.some((o) => o.provider === provider && o.modelName === name)) {
+    list.unshift({ provider, modelName: name, label: `${provider}/${name}`, value: JSON.stringify([provider, name]) })
+  }
+  return list
+})
+
+const filtered = computed<DifyWorkflowSummary[]>(() => {
+  const q = searchInput.value.trim().toLowerCase()
+  if (!q) return workflows.value
+  return workflows.value.filter((wf) => (wf.name || '').toLowerCase().includes(q))
+})
+
+const pagedWorkflows = computed<DifyWorkflowSummary[]>(() => {
+  const start = (page.value - 1) * size.value
+  return filtered.value.slice(start, start + size.value)
+})
+
+watch(searchInput, () => { page.value = 1 })
+watch(() => workflows.value.length, () => { page.value = 1 })
+
+function cardInitial(wf: DifyWorkflowSummary): string {
+  return kbInitial(wf)
+}
+
+function cardIconStyle(wf: DifyWorkflowSummary): Record<string, string> {
+  return { background: kbAccent(wf), color: kbAccentFg(wf) }
+}
+
+function formatRelativeTime(value?: string | null): string {
+  if (!value) return t('difyWorkflow.notModified')
+  return relativeTime(value, locale.value.startsWith('zh')) || t('difyWorkflow.notModified')
+}
+
+function nodeTypeLabel(type: string): string {
+  const key = `difyWorkflow.nodeTypes.${type}`
+  const label = t(key, '')
+  return label && label !== key ? label : type
+}
+
+function modeLabel(mode: string): string {
+  return mode === 'advanced-chat'
+    ? t('difyWorkflow.modeAdvancedChat')
+    : t('difyWorkflow.modeWorkflow')
+}
+
+function formatTime(value?: string | null): string {
+  if (!value) return t('difyWorkflow.notModified')
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString()
+}
+
+function workspaceId(): string {
+  return localStorage.getItem('mc-workspace-id') ?? '1'
+}
+
+function notify(message: string) {
+  toast.value = message
+  window.setTimeout(() => { toast.value = '' }, 2600)
+}
+
+async function reload() {
+  try {
+    const res = await difyWorkflowApi.list(workspaceId())
+    workflows.value = (res.data as unknown as DifyWorkflowSummary[]) ?? []
+    if (selectedId.value) {
+      const current = workflows.value.find((w) => w.id === selectedId.value)
+      if (current) selected.value = current
+      else backToList()
+    }
+  } catch {
+    notify(t('difyWorkflow.errors.loadFailed'))
+  }
+}
+
+async function select(id: number) {
+  selectedId.value = id
+  try {
+    const res = await difyWorkflowApi.get(id)
+    const wf = (res.data as unknown as DifyWorkflowSummary) ?? null
+    selected.value = wf
+    draftJson.value = wf?.draftJson ?? ''
+    diagnostics.value = []
+    selectedNodeId.value = null
+    openMenuId.value = null
+    canvasMenu.value = null
+    selectorMenuIndex.value = null
+    view.value = 'editor'
+  } catch {
+    notify(t('difyWorkflow.errors.loadFailed'))
+  }
+}
+
+function openWorkflow(wf: DifyWorkflowSummary) {
+  void select(wf.id)
+}
+
+function editWorkflow(wf: DifyWorkflowSummary) {
+  void select(wf.id)
+}
+
+function backToList() {
+  view.value = 'list'
+  selectedId.value = null
+  selected.value = null
+  draftJson.value = ''
+  diagnostics.value = []
+  selectedNodeId.value = null
+  openMenuId.value = null
+  canvasMenu.value = null
+  selectorMenuIndex.value = null
+}
+
+function toggleMenu(id: number) {
+  openMenuId.value = openMenuId.value === id ? null : id
+}
+
+function closeMenus() {
+  openMenuId.value = null
+  canvasMenu.value = null
+  selectorMenuIndex.value = null
+  selectorField.value = null
+  promptMenuIndex.value = null
+  answerVarMenuOpen.value = false
+  pickMenuOpen.value = false
+  conditionMenu.value = null
+}
+
+function onPaneContextMenu(event: MouseEvent) {
+  event.preventDefault()
+  // 节点/连线上的右键由各自处理器负责，避免冒泡到画布后被“添加节点”菜单覆盖。
+  const target = event.target as HTMLElement | null
+  if (target?.closest?.('.vue-flow__edge, .vue-flow__node')) return
+  openMenuId.value = null
+  const position = flowRef.value?.screenToFlowCoordinate?.({ x: event.clientX, y: event.clientY })
+  canvasMenu.value = {
+    kind: 'add',
+    x: Math.min(event.clientX, window.innerWidth - 180),
+    y: Math.min(event.clientY, window.innerHeight - 260),
+    position: position ?? { x: 320, y: 200 + nodes.value.length * 30 },
+  }
+}
+
+function onEdgeContextMenu({ event, edge }: any) {
+  event.preventDefault()
+  event.stopPropagation?.()
+  openMenuId.value = null
+  canvasMenu.value = {
+    kind: 'edge',
+    x: Math.min(event.clientX, window.innerWidth - 180),
+    y: Math.min(event.clientY, window.innerHeight - 80),
+    edgeId: edge.id,
+  }
+}
+
+function onNodeContextMenu({ event, node }: any) {
+  event.preventDefault()
+  event.stopPropagation?.()
+  openMenuId.value = null
+  canvasMenu.value = {
+    kind: 'node',
+    x: Math.min(event.clientX, window.innerWidth - 180),
+    y: Math.min(event.clientY, window.innerHeight - 120),
+    nodeId: String(node.id),
+  }
+}
+
+function editNodeAtMenu() {
+  const nodeId = canvasMenu.value?.nodeId
+  canvasMenu.value = null
+  if (!nodeId) return
+  selectedNodeId.value = nodeId
+}
+
+function copyNodeAtMenu() {
+  const nodeId = canvasMenu.value?.nodeId
+  canvasMenu.value = null
+  if (!nodeId) return
+  draftJson.value = copyNodeInGraph(draftJson.value, nodeId, 40, t('difyWorkflow.copySuffix'))
+}
+
+function deleteNodeAtMenu() {
+  const nodeId = canvasMenu.value?.nodeId
+  canvasMenu.value = null
+  if (!nodeId) return
+  if (selectedNodeId.value === nodeId) selectedNodeId.value = null
+  draftJson.value = deleteNodeFromGraph(draftJson.value, nodeId)
+}
+
+function addNodeAtMenu(type: string) {
+  const position = canvasMenu.value?.position ?? { x: 320, y: 200 + nodes.value.length * 30 }
+  canvasMenu.value = null
+  draftJson.value = addNodeToGraph(draftJson.value, type, position)
+}
+
+function deleteEdgeAtMenu() {
+  const edgeId = canvasMenu.value?.edgeId
+  canvasMenu.value = null
+  if (!edgeId) return
+  draftJson.value = deleteEdgeFromGraph(draftJson.value, edgeId)
+}
+
+async function createWorkflow() {
+  const name = newWorkflow.value.name.trim()
+  if (!name) {
+    notify(t('difyWorkflow.errors.invalidName'))
+    return
+  }
+  busy.value = true
+  try {
+    const res = await difyWorkflowApi.create({
+      name,
+      description: newWorkflow.value.description,
+      mode: newWorkflow.value.mode,
+    })
+    const created = res.data as unknown as DifyWorkflowSummary
+    // 服务端新建草稿为空图；先写入开始节点，保证首次进入即显示可编辑画布。
+    const initialDraft = addNodeToGraph('{}', 'start', { x: 320, y: 200 })
+    try {
+      await difyWorkflowApi.saveDraft(created.id, initialDraft, created.importedDslVersion ?? undefined)
+    } catch {
+      // 初始草稿保存失败不阻断进入画布，下方仍会本地展示开始节点。
+    }
+    createOpen.value = false
+    newWorkflow.value = { name: '', description: '', mode: 'workflow' }
+    await reload()
+    await select(created.id)
+    if (!selected.value?.draftJson || selected.value.draftJson === '{}') draftJson.value = initialDraft
+    notify(t('difyWorkflow.createSuccess'))
+  } catch {
+    notify(t('difyWorkflow.errors.createFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+function openCreate() {
+  createOpen.value = true
+  newWorkflow.value = { name: '', description: '', mode: 'workflow' }
+}
+
+async function copyWorkflow(wf: DifyWorkflowSummary) {
+  openMenuId.value = null
+  busy.value = true
+  try {
+    await difyWorkflowApi.copy(wf.id)
+    await reload()
+    notify(t('difyWorkflow.copySuccess'))
+  } catch {
+    notify(t('difyWorkflow.errors.copyFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function deleteWorkflow(wf: DifyWorkflowSummary) {
+  openMenuId.value = null
+  const ok = await mcConfirm({
+    title: t('difyWorkflow.actions.delete'),
+    message: t('difyWorkflow.deleteConfirm', { name: wf.name || t('difyWorkflow.unnamed') }),
+    tone: 'danger',
+  })
+  if (!ok) return
+  busy.value = true
+  try {
+    await difyWorkflowApi.remove(wf.id)
+    if (selectedId.value === wf.id) backToList()
+    await reload()
+    notify(t('difyWorkflow.deleteSuccess'))
+  } catch {
+    notify(t('difyWorkflow.errors.deleteFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+function resetImport() {
+  importTarget.value = null
+  importFileName.value = ''
+  importYaml.value = ''
+  if (fileInput.value) fileInput.value.value = ''
+}
+
+function openGlobalImport() {
+  resetImport()
+  importOpen.value = true
+}
+
+function openCardImport(wf: DifyWorkflowSummary) {
+  openMenuId.value = null
+  resetImport()
+  importTarget.value = wf
+  importOpen.value = true
+}
+
+async function onImportFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0] ?? null
+  input.value = ''
+  if (!file) return
+  if (!file.name.toLowerCase().endsWith('.yml')) {
+    importYaml.value = ''
+    importFileName.value = ''
+    notify(t('difyWorkflow.errors.invalidYml'))
+    return
+  }
+  importFileName.value = file.name
+  importYaml.value = await file.text()
+}
+
+async function confirmImport() {
+  if (!importYaml.value.trim()) return
+  busy.value = true
+  const target = importTarget.value
+  try {
+    if (target) {
+      await difyWorkflowApi.importInto(target.id, importYaml.value)
+      await reload()
+      if (selectedId.value === target.id) await select(target.id)
+      notify(t('difyWorkflow.importIntoSuccess'))
+    } else {
+      const res = await difyWorkflowApi.importDsl(importYaml.value)
+      const created = res.data as unknown as DifyWorkflowSummary
+      await reload()
+      await select(created.id)
+      notify(t('difyWorkflow.importSuccess'))
+    }
+    importOpen.value = false
+    resetImport()
+  } catch {
+    notify(target ? t('difyWorkflow.errors.importIntoFailed') : t('difyWorkflow.errors.importFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+watch(draftJson, (value) => {
+  const parsed = buildGraph(value)
+  nodes.value = parsed.nodes
+  edges.value = parsed.edges
+  if (selectedNodeId.value && !parsed.nodes.some((n) => n.id === selectedNodeId.value)) {
+    selectedNodeId.value = null
+  }
+})
+
+watch(selectedNode, (node) => {
+  const data = node?.data
+  selectedNodeTitle.value = data?.title ?? ''
+})
+
+async function persistDraft() {
+  if (!selected.value) throw new Error(t('difyWorkflow.errors.saveFailed'))
+  const graphJson = graphToJson(nodes.value, edges.value, draftJson.value)
+  await difyWorkflowApi.saveDraft(selected.value.id, graphJson, selected.value.importedDslVersion ?? undefined)
+  draftJson.value = graphJson
+}
+
+async function saveDraft() {
+  if (!selected.value) return
+  busy.value = true
+  try {
+    await persistDraft()
+    notify(t('difyWorkflow.saveSuccess'))
+  } catch {
+    notify(t('difyWorkflow.errors.saveFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function compile() {
+  if (!selected.value) return
+  busy.value = true
+  try {
+    const res = await difyWorkflowApi.compile(selected.value.id)
+    const result = res.data as unknown as DifyCompileResult
+    diagnostics.value = result?.diagnostics ?? []
+    if (!diagnostics.value.length) notify(t('difyWorkflow.compileOk'))
+  } catch {
+    notify(t('difyWorkflow.errors.compileFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function openDebug() {
+  if (!selected.value || busy.value) return
+  busy.value = true
+  let phase: 'save' | 'compile' = 'save'
+  try {
+    await persistDraft()
+    phase = 'compile'
+    const res = await difyWorkflowApi.compile(selected.value.id)
+    const result = res.data as unknown as DifyCompileResult
+    diagnostics.value = result?.diagnostics ?? []
+    const error = diagnostics.value.find((d) => d.severity === 'ERROR')
+    if (error) {
+      notify(`${t('difyWorkflow.errors.compileFailed')}: ${error.message}`)
+      return
+    }
+
+    const inputs: Record<string, any> = {}
+    debugVariables.value.forEach((v) => {
+      const name = String(v.variable ?? '')
+      if (name) inputs[name] = v.default ?? ''
+    })
+    debugInputs.value = inputs
+    debugMessages.value = []
+    debugOpen.value = true
+  } catch (e) {
+    const reason = (e as Error).message
+    notify(phase === 'save'
+      ? t('difyWorkflow.errors.saveFailed')
+      : `${t('difyWorkflow.errors.compileFailed')}: ${reason}`)
+  } finally {
+    busy.value = false
+  }
+}
+
+function formatDebugContent(value: any): string {
+  if (typeof value === 'string') {
+    try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
+  }
+  return JSON.stringify(value ?? {}, null, 2)
+}
+
+async function sendDebug() {
+  if (!selected.value || debugRunning.value) return
+  const inputs = { ...debugInputs.value }
+  debugMessages.value.push({ role: 'user', content: formatDebugContent(inputs) })
+  debugRunning.value = true
+  try {
+    const res = await difyWorkflowApi.run(selected.value.id, { inputsJson: JSON.stringify(inputs) })
+    const result = res.data as unknown as DifyRunExecutionResponse
+    const content = result?.state === 'FAILED'
+      ? `${t('difyWorkflow.debugFailed')}: ${result.errorMessage ?? ''}`
+      : formatDebugContent(result?.outputJson ?? result)
+    debugMessages.value.push({ role: 'assistant', content })
+  } catch (e) {
+    debugMessages.value.push({ role: 'assistant', content: `${t('difyWorkflow.debugFailed')}: ${(e as Error).message}` })
+  } finally {
+    debugRunning.value = false
+  }
+}
+
+async function exportDsl() {
+  if (!selected.value) return
+  busy.value = true
+  try {
+    await saveDraft()
+    const res = await difyWorkflowApi.exportDsl(selected.value.id)
+    const yaml = String(res.data ?? '')
+    const blob = new Blob([yaml], { type: 'text/yaml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${selected.value.name || 'dify-workflow'}.yml`
+    a.click()
+    URL.revokeObjectURL(url)
+    notify(t('difyWorkflow.exportSuccess'))
+  } catch {
+    notify(t('difyWorkflow.errors.exportFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+function onNodeClick(event: any) {
+  selectedNodeId.value = event.node.id
+}
+
+function onPaneClick() {
+  selectedNodeId.value = null
+}
+
+function onNodeDragStop(event: any) {
+  const node = event.node as Node<DifyNodeData>
+  const target = nodes.value.find((n) => n.id === node.id)
+  if (target) target.position = { ...node.position }
+  draftJson.value = graphToJson(nodes.value, edges.value, draftJson.value)
+}
+
+function onConnect(connection: Connection) {
+  draftJson.value = connectNodes(draftJson.value, connection)
+}
+
+function onAddNode(e: Event) {
+  const selectEl = e.target as HTMLSelectElement
+  const type = selectEl.value
+  selectEl.value = ''
+  if (!type) return
+  draftJson.value = addNodeToGraph(draftJson.value, type, { x: 320, y: 200 + nodes.value.length * 30 })
+}
+
+function confirmAddChildNode(nodeType: string) {
+  const target = childNodeTarget.value
+  childNodeModalOpen.value = false
+  childNodeTarget.value = null
+  if (!target) return
+  const parent = nodes.value.find((n) => String(n.id) === String(target.iterationId))
+  const start = nodes.value.find((n) => String(n.id) === String(target.startNodeId))
+  if (!parent || !start) return
+  const siblings = nodes.value.filter((n) => String(n.data?.raw?.parentId ?? n.parentNode ?? '') === String(target.iterationId)
+    && String(n.id) !== String(target.startNodeId))
+  const anchor = siblings.length ? siblings[siblings.length - 1] : start
+  const anchorWidth = Number.parseInt(String(anchor.style?.width ?? anchor.data?.raw?.width ?? ''), 10) || 240
+  const position = { x: Math.round(anchor.position.x + anchorWidth + 60), y: Math.round(anchor.position.y) }
+  const parentWidth = Number.parseInt(String(parent.style?.width ?? parent.data?.raw?.width ?? ''), 10) || 480
+  const branches = anchor.data?.branchHandles ?? []
+  draftJson.value = addIterationChildToGraph(draftJson.value, nodeType, {
+    parentId: target.iterationId,
+    position,
+    sourceId: String(anchor.id),
+    sourceHandle: branches.length ? String(branches[0]) : 'source',
+    parentWidth: Math.max(parentWidth, position.x + 300),
+  })
+}
+
+function applyNodeMeta() {
+  if (!selectedNodeId.value) return
+  const node = nodes.value.find((n) => n.id === selectedNodeId.value)
+  const data = node?.data
+  if (!node || !data) return
+  node.data = {
+    nodeId: data.nodeId ?? node.id,
+    title: selectedNodeTitle.value,
+    nodeType: data.nodeType ?? 'unknown',
+    branchHandles: data.branchHandles ?? [],
+    raw: { ...data.raw, data: { ...(data.raw.data ?? {}), title: selectedNodeTitle.value } },
+  }
+  draftJson.value = graphToJson(nodes.value, edges.value, draftJson.value)
+}
+
+function openAddVariable() {
+  editingVariableIndex.value = null
+  variableTargetNodeId.value = selectedNodeId.value
+  variableForm.value = { label: '', variable: '', type: 'string', required: true }
+  variableModalOpen.value = true
+}
+
+function openEditVariable(index: number) {
+  const variable = startVariables.value[index]
+  if (!variable) return
+  editingVariableIndex.value = index
+  variableTargetNodeId.value = selectedNodeId.value
+  variableForm.value = {
+    label: String(variable.label ?? ''),
+    variable: String(variable.variable ?? ''),
+    type: variable.type === 'number' ? 'number' : 'string',
+    required: Boolean(variable.required),
+  }
+  variableModalOpen.value = true
+}
+
+function getByPath(obj: Record<string, any>, path: string): any {
+  return path.split('.').reduce<any>((cur, key) => (cur == null ? undefined : cur[key]), obj)
+}
+
+function setByPath(obj: Record<string, any>, path: string, value: any) {
+  const keys = path.split('.')
+  let cur: any = obj
+  keys.slice(0, -1).forEach((key) => {
+    if (!cur[key] || typeof cur[key] !== 'object') cur[key] = {}
+    cur = cur[key]
+  })
+  cur[keys[keys.length - 1]] = value
+}
+
+function writeNodeData(data: Record<string, any>) {
+  if (!selectedNodeId.value) return
+  const node = nodes.value.find((n) => n.id === selectedNodeId.value)
+  const current = node?.data
+  if (!node || !current) return
+  node.data = { ...current, raw: { ...current.raw, data } }
+  draftJson.value = graphToJson(nodes.value, edges.value, draftJson.value)
+}
+
+function variablesOfNode(nodeId: string): Array<Record<string, any>> {
+  const node = nodes.value.find((n) => String(n.id) === String(nodeId))
+  const variables = node?.data?.raw?.data?.variables
+  return Array.isArray(variables) ? variables.map((v) => ({ ...v })) : []
+}
+
+function writeStartVariables(variables: Array<Record<string, any>>, nodeId?: string | null) {
+  const targetId = nodeId ?? selectedNodeId.value
+  if (!targetId) return
+  const node = nodes.value.find((n) => String(n.id) === String(targetId))
+  const current = node?.data
+  if (!node || !current) return
+  node.data = {
+    ...current,
+    raw: { ...current.raw, data: { ...(current.raw.data ?? {}), variables } },
+  }
+  draftJson.value = graphToJson(nodes.value, edges.value, draftJson.value)
+}
+
+function fieldValue(field: NodeField): any {
+  const value = getByPath(rawNodeData(), field.path)
+  return value === undefined || value === null ? '' : value
+}
+
+function fieldJsonValue(field: NodeField): string {
+  return JSON.stringify(getByPath(rawNodeData(), field.path) ?? [], null, 2)
+}
+
+function modelSelectValue(): string {
+  const model = getByPath(rawNodeData(), 'model') ?? {}
+  return JSON.stringify([String(model.provider ?? ''), String(model.name ?? '')])
+}
+
+function onModelSelect(event: Event) {
+  try {
+    const [provider, name] = JSON.parse((event.target as HTMLSelectElement).value) as string[]
+    if (!provider || !name) return
+    const data = { ...rawNodeData() }
+    setByPath(data, 'model.provider', provider)
+    setByPath(data, 'model.name', name)
+    writeNodeData(data)
+  } catch {
+    // 非法选项直接忽略，保持原模型不变
+  }
+}
+
+function onFieldInput(field: NodeField, event: Event) {
+  const el = event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+  let value: any = field.type === 'boolean' ? (el as HTMLInputElement).checked : el.value
+  if (field.type === 'number') value = value === '' ? undefined : Number(value)
+  const data = { ...rawNodeData() }
+  setByPath(data, field.path, value)
+  writeNodeData(data)
+}
+
+function onJsonFieldChange(field: NodeField, event: Event) {
+  const text = (event.target as HTMLTextAreaElement).value
+  try {
+    const parsed = JSON.parse(text)
+    const data = { ...rawNodeData() }
+    setByPath(data, field.path, parsed)
+    writeNodeData(data)
+  } catch {
+    notify(t('difyWorkflow.errors.invalidJson'))
+  }
+}
+
+function onNodeDescriptionChange(event: Event) {
+  writeNodeData({ ...rawNodeData(), desc: (event.target as HTMLTextAreaElement).value })
+}
+
+function updatePrompt(index: number, key: 'role' | 'text', event: Event) {
+  const prompts = promptItems.value.map((p) => ({ ...p }))
+  if (!prompts[index]) prompts[index] = { role: 'user', text: '' }
+  prompts[index][key] = (event.target as HTMLSelectElement | HTMLTextAreaElement).value
+  writeNodeData({ ...rawNodeData(), prompt_template: prompts })
+}
+
+function openPromptMenu(index: number) {
+  promptMenuIndex.value = promptMenuIndex.value === index ? null : index
+  promptSearch.value = ''
+}
+
+function insertPromptVariable(index: number, option: SelectorOption) {
+  const prompts = promptItems.value.map((p) => ({ ...p }))
+  if (!prompts[index]) prompts[index] = { role: 'user', text: '' }
+  const reference = `{{#${option.nodeId}.${option.field}#}}`
+  const current = String(prompts[index].text ?? '')
+  prompts[index].text = current ? `${current}${reference}` : reference
+  writeNodeData({ ...rawNodeData(), prompt_template: prompts })
+  promptMenuIndex.value = null
+  promptSearch.value = ''
+}
+
+function openAnswerVarMenu() {
+  answerVarMenuOpen.value = !answerVarMenuOpen.value
+  answerVarSearch.value = ''
+}
+
+function insertAnswerVariable(field: NodeField, option: SelectorOption) {
+  const reference = `{{#${option.nodeId}.${option.field}#}}`
+  const current = String(fieldValue(field) ?? '')
+  const data = { ...rawNodeData() }
+  setByPath(data, field.path, current ? `${current}${reference}` : reference)
+  writeNodeData(data)
+  answerVarMenuOpen.value = false
+  answerVarSearch.value = ''
+}
+
+function openPickMenu(field: NodeField) {
+  pickField.value = field
+  pickMenuOpen.value = !pickMenuOpen.value
+  pickSearch.value = ''
+}
+
+function choosePickOption(option: SelectorOption) {
+  const field = pickField.value
+  if (!field) return
+  const data = { ...rawNodeData() }
+  setByPath(data, field.path, [...option.value])
+  writeNodeData(data)
+  pickMenuOpen.value = false
+  pickField.value = null
+}
+
+function addPrompt() {
+  const prompts = promptItems.value.map((p) => ({ ...p }))
+  prompts.push({ role: 'user', text: '' })
+  writeNodeData({ ...rawNodeData(), prompt_template: prompts })
+}
+
+function removePrompt(index: number) {
+  const prompts = promptItems.value.map((p) => ({ ...p }))
+  prompts.splice(index, 1)
+  writeNodeData({ ...rawNodeData(), prompt_template: prompts })
+}
+
+function saveVariable() {
+  const label = variableForm.value.label.trim()
+  const name = variableForm.value.variable.trim()
+  if (!label || !name) {
+    notify(t('difyWorkflow.errors.invalidVariable'))
+    return
+  }
+  const targetId = variableTargetNodeId.value
+  const variables = targetId && targetId !== selectedNodeId.value
+    ? variablesOfNode(targetId)
+    : startVariables.value.map((v) => ({ ...v }))
+  const index = editingVariableIndex.value
+  const original = index === null ? null : variables[index]
+  const next = {
+    label,
+    variable: name,
+    type: variableForm.value.type,
+    required: variableForm.value.required,
+  }
+  if (index === null) {
+    variables.push({
+      ...next,
+      hint: '',
+      default: '',
+      options: [],
+      placeholder: '',
+      max_length: next.type === 'number' ? 48 : 48000,
+    })
+  } else if (original) {
+    // Dify 还有 paragraph / select 等类型；未改动类型时保留原值，避免导出 DSL 时丢失语义。
+    const keepType = original.type !== 'string' && original.type !== 'number' && next.type === 'string'
+    variables[index] = { ...original, ...next, type: keepType ? original.type : next.type }
+  }
+  writeStartVariables(variables, variableTargetNodeId.value)
+  variableModalOpen.value = false
+  variableTargetNodeId.value = null
+}
+
+function deleteVariable(index: number) {
+  const variables = startVariables.value.map((v) => ({ ...v }))
+  variables.splice(index, 1)
+  writeStartVariables(variables)
+}
+
+function copySelector(selector: string) {
+  navigator.clipboard?.writeText(`{{#${selector}#}}`)
+}
+
+async function loadModelOptions() {
+  try {
+    const res: any = await modelApi.listActiveModels()
+    modelOptions.value = ((res.data ?? []) as Array<Record<string, any>>)
+      .map((m) => ({
+        provider: String(m.providerId ?? ''),
+        modelName: String(m.modelName ?? ''),
+        label: `${m.providerId ?? ''}/${m.modelName ?? ''}`,
+        value: JSON.stringify([m.providerId ?? '', m.modelName ?? '']),
+      }))
+      .filter((o) => o.provider && o.modelName)
+  } catch {
+    modelOptions.value = []
+  }
+}
+
+onMounted(async () => {
+  await reload()
+  await loadModelOptions()
+})
+</script>
+
+<style scoped>
+.dify-page { display: flex; flex-direction: column; gap: 14px; }
+.dify-header { justify-content: space-between; align-items: center; gap: 12px; }
+.header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.library-search { flex: 1; display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--mc-bg-muted); border: 1px solid var(--mc-border-light); border-radius: 10px; color: var(--mc-text-tertiary); transition: border-color .15s; max-width: 360px; }
+.library-search:focus-within { border-color: var(--mc-primary); }
+.library-search-input { flex: 1; border: none; background: transparent; font-size: 13px; color: var(--mc-text-primary); outline: none; min-width: 0; }
+.library-search-input::placeholder { color: var(--mc-text-tertiary); }
+.library-search-clear { border: none; background: none; cursor: pointer; color: var(--mc-text-tertiary); font-size: 12px; padding: 0; line-height: 1; }
+.library-search-clear:hover { color: var(--mc-text-secondary); }
+.card-list { display: flex; flex-direction: column; gap: 12px; }
+.list-toolbar { display: flex; align-items: center; gap: 14px; padding: 10px 14px; }
+.library-count { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--mc-text-secondary); }
+.workflow-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; padding-bottom: 4px; }
+.workflow-card {
+  position: relative; display: flex; flex-direction: column; gap: 10px; padding: 18px;
+  text-align: left; cursor: pointer; font-family: inherit;
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.workflow-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,.10); border-color: var(--mc-border); }
+.workflow-card:focus-visible { outline: 2px solid var(--mc-primary); outline-offset: 2px; }
+.card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.card-icon { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; letter-spacing: -.02em; flex-shrink: 0; }
+.card-mode { flex: none; font-size: 11px; padding: 4px 8px; border-radius: 999px; background: var(--mc-bg-muted); color: var(--mc-text-secondary); }
+.card-body { display: flex; flex-direction: column; gap: 4px; min-height: 56px; }
+.card-name { margin: 0; font-size: 15px; font-weight: 700; color: var(--mc-text-primary); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-desc { margin: 0; font-size: 12.5px; color: var(--mc-text-secondary); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card-desc--muted { color: var(--mc-text-tertiary); font-style: italic; }
+.card-footer { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--mc-border-light); }
+.card-meta { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--mc-text-tertiary); font-variant-numeric: tabular-nums; min-width: 0; }
+.card-menu-anchor { position: relative; flex: none; opacity: 0; transform: translateY(2px); transition: opacity .15s ease, transform .15s ease; }
+.workflow-card:hover .card-menu-anchor, .workflow-card:focus-within .card-menu-anchor, .card-menu-anchor.menu-open { opacity: 1; transform: translateY(0); }
+.card-menu-trigger { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--mc-border-light); border-radius: 8px; background: var(--mc-bg-elevated); color: var(--mc-text-tertiary); cursor: pointer; font-size: 16px; padding: 0; }
+.card-menu-trigger:hover { color: var(--mc-primary); border-color: var(--mc-primary); background: var(--mc-primary-bg); }
+.card-menu { position: absolute; right: 0; bottom: 34px; min-width: 120px; padding: 4px; z-index: 20; border: 1px solid var(--mc-border-light); border-radius: 10px; background: var(--mc-bg-elevated); box-shadow: 0 8px 24px rgba(0,0,0,.14); }
+.card-menu button { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: transparent; cursor: pointer; font-size: 12px; border-radius: 6px; color: var(--mc-text-primary); }
+.card-menu button:hover { background: var(--mc-bg-muted); color: var(--mc-primary); }
+.card-menu button.danger { color: var(--mc-danger); }
+.card-menu button.danger:hover { background: rgba(245,108,108,.08); }
+.cards-empty { grid-column: 1 / -1; padding: 48px 16px; text-align: center; color: var(--mc-text-tertiary); font-size: 14px; }
+.card-pager { display: flex; justify-content: center; margin-top: 18px; }
+.dify-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; min-height: 640px; }
+.dify-inspector, .dify-editor { border: 1px solid var(--mc-border, #ddd); border-radius: 8px; background: var(--mc-panel, #fff); }
+.inspector-title { padding: 10px 12px; font-weight: 600; border-bottom: 1px solid var(--mc-border, #eee); }
+.inspector-title.sub { border-top: 1px solid var(--mc-border, #eee); margin-top: 8px; }
+.inspector-title.with-action { display: flex; align-items: center; justify-content: space-between; }
+.link-btn { border: 0; background: transparent; color: var(--mc-primary); cursor: pointer; font-size: 11px; padding: 0; }
+.link-btn:hover { text-decoration: underline; }
+.var-empty { padding: 10px 12px; }
+.start-var-row { padding: 8px 12px; border-bottom: 1px solid var(--mc-border-light); cursor: pointer; }
+.start-var-row:hover { background: var(--mc-bg-muted); }
+.start-var-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.start-var-label { font-size: 12px; font-weight: 600; color: var(--mc-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-var-type { flex: none; font-size: 10px; color: var(--mc-text-tertiary); }
+.start-var-meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 10px; color: var(--mc-text-tertiary); }
+.start-var-meta code { font-family: monospace; }
+.row-delete { margin-left: auto; border: 0; background: transparent; color: var(--mc-text-tertiary); cursor: pointer; font-size: 10px; padding: 0; }
+.row-delete:hover { color: var(--mc-danger); }
+.check-field { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; color: var(--mc-text-secondary); }
+.check-field input { accent-color: var(--mc-primary); }
+.desc-input { width: calc(100% - 24px); margin: 6px 12px; padding: 6px; border: 1px solid var(--mc-border); border-radius: 8px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: inherit; font-size: 12px; resize: vertical; }
+.var-editor { padding: 0 12px 6px; }
+.var-editor-row { display: grid; grid-template-columns: 1fr 104px; gap: 4px; align-items: center; margin-bottom: 6px; }
+.var-editor-row input, .var-editor-row select { min-width: 0; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: inherit; font-size: 12px; }
+.var-editor-row input:nth-of-type(2) { grid-column: 1 / -1; }
+.selector-combo { position: relative; grid-column: 1 / -1; }
+.selector-combo input { width: 100%; }
+.selector-menu {
+  position: absolute; left: 0; right: 0; top: 100%; z-index: 30; max-height: 220px; overflow: auto;
+  padding: 4px; border: 1px solid var(--mc-border-light); border-radius: 8px;
+  background: var(--mc-bg-elevated); box-shadow: 0 8px 24px rgba(0,0,0,.16);
+}
+.selector-menu button { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--mc-text-primary); font-size: 12px; cursor: pointer; }
+.selector-menu button:hover { background: var(--mc-bg-muted); color: var(--mc-primary); }
+.var-editor-row .row-delete { grid-column: 1 / -1; justify-self: end; }
+.prompt-fields { padding: 0 12px 6px; }
+.prompt-item { margin-bottom: 8px; padding: 8px; border: 1px solid var(--mc-border-light); border-radius: 8px; }
+.prompt-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.prompt-insert { position: relative; }
+.prompt-insert .selector-menu { left: auto; right: 0; width: 240px; }
+.condition-editor { padding: 0 12px 6px; }
+.condition-case { margin-bottom: 10px; padding: 8px; border: 1px solid var(--mc-border-light); border-radius: 8px; }
+.condition-case-title { font-size: 11px; font-weight: 600; color: var(--mc-text-secondary); margin-bottom: 6px; }
+.condition-row { display: grid; grid-template-columns: 1fr 110px 1fr 20px; gap: 4px; align-items: start; margin-bottom: 6px; }
+.condition-row input, .condition-row select { min-width: 0; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: inherit; font-size: 11px; }
+.condition-row .row-delete { grid-column: 4; align-self: center; }
+.condition-row .selector-combo { min-width: 0; }
+.condition-row .link-btn { grid-column: 3; }
+.condition-value { min-width: 0; }
+.condition-value > input, .condition-value > select { width: 100%; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: inherit; font-size: 11px; }
+.value-mode { display: flex; gap: 8px; margin-bottom: 4px; font-size: 10px; color: var(--mc-text-secondary); }
+.value-mode label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+.value-mode input { accent-color: var(--mc-primary); }
+.prompt-item select, .prompt-item textarea { width: 100%; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: inherit; font-size: 12px; }
+.template-editor { padding: 0 12px 6px; }
+.template-editor textarea { width: 100%; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: inherit; font-size: 12px; }
+.selector-field { padding: 0 12px 6px; }
+.selector-value { width: 100%; margin-top: 6px; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-muted); color: var(--mc-text-secondary); font-family: monospace; font-size: 11px; }
+.prompt-item select { width: 110px; }
+.dify-editor { display: flex; flex-direction: column; min-width: 0; }
+.editor-title-bar { text-align: center; padding: 10px 12px 8px; border-bottom: 1px solid var(--mc-border-light, var(--mc-border, #eee)); }
+.editor-title-name { font-size: 18px; font-weight: 700; color: var(--mc-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-title-desc { margin-top: 2px; font-size: 12px; color: var(--mc-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-header { display: flex; gap: 8px; align-items: center; padding: 8px; border-bottom: 1px solid var(--mc-border, #eee); }
+.editor-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; width: 100%; }
+.editor-stats { display: flex; gap: 16px; padding: 6px 10px; font-size: 12px; color: var(--mc-text-muted, #888); }
+.dify-canvas-wrap { flex: 1; min-height: 420px; position: relative; }
+.dify-canvas { width: 100%; height: 100%; }
+.canvas-empty { display: grid; place-items: center; height: 100%; color: var(--mc-text-muted, #888); }
+.canvas-context-menu {
+  position: fixed; z-index: 2500; min-width: 160px; max-height: 320px; overflow: auto; padding: 4px;
+  border: 1px solid var(--mc-border-light); border-radius: 10px; background: var(--mc-bg-elevated);
+  box-shadow: 0 8px 24px rgba(0,0,0,.16);
+}
+.context-menu-title { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; color: var(--mc-text-tertiary); }
+.canvas-context-menu button { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--mc-text-primary); font-size: 12px; cursor: pointer; }
+.canvas-context-menu button:hover { background: var(--mc-bg-muted); color: var(--mc-primary); }
+.canvas-context-menu button.danger { color: var(--mc-danger); }
+.canvas-context-menu button.danger:hover { background: rgba(245,108,108,.08); }
+.diagnostics { border-top: 1px solid var(--mc-border, #eee); max-height: 150px; overflow: auto; padding: 6px 10px; }
+.diag-title { font-weight: 600; margin-bottom: 4px; }
+.diag-row { display: flex; gap: 8px; font-size: 12px; padding: 2px 0; }
+.diag-row.error { color: #c62828; }
+.diag-row.warning { color: #ef6c00; }
+.diag-code, .diag-node { font-family: monospace; }
+.diag-empty { font-size: 12px; color: var(--mc-text-muted, #888); }
+.field { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px; font-size: 12px; }
+.field input, .field textarea, .field select { padding: 6px; border: 1px solid var(--mc-border, #ccc); border-radius: 4px; font-family: inherit; }
+.var-groups { padding: 6px 12px; max-height: 220px; overflow: auto; }
+.var-group-title { font-size: 11px; font-weight: 600; margin: 6px 0 2px; }
+.var-option { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 2px 0; cursor: pointer; font-family: monospace; font-size: 11px; }
+.full { width: calc(100% - 24px); margin: 0 12px; }
+.btn-ghost, .btn-primary, .btn-danger { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 11px; font-size: 13px; font-weight: 600; cursor: pointer; transition: opacity .15s, background .15s, border-color .15s; }
+.btn-primary { background: linear-gradient(135deg, var(--mc-primary), var(--mc-primary-hover)); border: 1px solid transparent; color: #fff; box-shadow: var(--mc-shadow-soft); }
+.btn-primary:hover { opacity: .9; }
+.btn-ghost { background: var(--mc-bg-elevated); color: var(--mc-text-primary); border: 1px solid var(--mc-border); }
+.btn-ghost:hover { background: var(--mc-bg-muted); }
+.btn-danger { background: rgba(192,57,43,.08); color: #c0392b; border: 1px solid rgba(192,57,43,.3); }
+.btn-danger:hover { background: rgba(192,57,43,.14); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: grid; place-items: center; z-index: 2000; }
+.modal { width: min(560px, 90vw); background: var(--mc-panel, #fff); border-radius: 10px; padding: 16px; }
+.modal-title { font-size: 16px; font-weight: 700; margin-bottom: 10px; }
+.import-file-hint { font-size: 12px; color: var(--mc-text-muted, #888); padding: 0 12px 6px; }
+.file-picker { display: inline-flex; padding: 0 12px; cursor: pointer; }
+.file-picker input { display: none; }
+.file-name { padding: 8px 12px; font-size: 12px; font-family: monospace; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.child-node-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.child-node-option { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--mc-border-light); border-radius: 10px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; font-size: 12px; text-align: left; }
+.child-node-option:hover { border-color: var(--mc-primary); background: var(--mc-primary-bg); }
+.child-node-icon { flex: none; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: var(--mc-primary-bg); color: var(--mc-primary); font-size: 10px; font-weight: 700; }
+.debug-backdrop { position: fixed; inset: 0; z-index: 2200; background: rgba(0,0,0,.28); display: flex; justify-content: flex-end; }
+.debug-drawer { width: min(440px, 92vw); height: 100%; display: flex; flex-direction: column; background: var(--mc-bg-elevated); box-shadow: -8px 0 32px rgba(0,0,0,.18); }
+.debug-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px; border-bottom: 1px solid var(--mc-border-light); }
+.debug-title { font-size: 16px; font-weight: 700; color: var(--mc-text-primary); }
+.debug-hint { margin-top: 4px; font-size: 11px; color: var(--mc-text-tertiary); line-height: 1.5; }
+.debug-chat { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.debug-message { max-width: 92%; padding: 10px 12px; border-radius: 12px; background: var(--mc-bg-muted); }
+.debug-message.user { align-self: flex-end; background: var(--mc-primary-bg); }
+.debug-message.assistant { align-self: flex-start; }
+.debug-role { font-size: 10px; font-weight: 600; color: var(--mc-text-tertiary); margin-bottom: 4px; }
+.debug-message pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: monospace; font-size: 12px; color: var(--mc-text-primary); }
+.debug-form { border-top: 1px solid var(--mc-border-light); padding: 10px 0 12px; max-height: 46%; overflow: auto; }
+.debug-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px 0; }
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 16px; border-radius: 6px; z-index: 3000; }
+</style>

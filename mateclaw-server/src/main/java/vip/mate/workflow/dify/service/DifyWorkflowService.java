@@ -1,0 +1,72 @@
+package vip.mate.workflow.dify.service;
+
+// 修改人:祝奔；时间：2026-12-09T01:51:30.341Z；修改原因/内容：第2步定义 Dify 工作流服务接口；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T02:08:06.344Z；修改原因/内容：第3步增加导入预览、编译诊断与 DSL 导出方法；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T02:11:58.367Z；修改原因/内容：修正 DifyImportResult 的包路径；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T04:29:28.588Z；修改原因/内容：第11步增加运行、中止、失败点重跑与运行查询；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：增加创建、复制、删除、覆盖导入与元数据更新方法；代码来源：AI生成
+
+import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowRunRequest;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowImportRequest;
+import vip.mate.workflow.dify.dto.DifyImportResult;
+import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
+import vip.mate.workflow.dify.model.DifyModelMappingEntity;
+import vip.mate.workflow.dify.model.DifyWorkflowEntity;
+
+import java.util.List;
+
+public interface DifyWorkflowService {
+
+    List<DifyWorkflowEntity> listByWorkspace(long workspaceId);
+
+    DifyWorkflowEntity getById(long workspaceId, long id);
+
+    /** 创建一个空白工作流，草稿为可继续添加节点的空图。 */
+    DifyWorkflowEntity create(long workspaceId, DifyWorkflowCreateRequest request);
+
+    /** 复制工作流（含草稿），自动避开名称唯一约束。 */
+    DifyWorkflowEntity copy(long workspaceId, long id, DifyWorkflowMetaRequest request);
+
+    /** 软删除工作流。 */
+    void delete(long workspaceId, long id);
+
+    /** 用原始 DSL 覆盖已有工作流的草稿，保留其名称与描述。 */
+    DifyWorkflowEntity importInto(long workspaceId, long id, String yaml);
+
+    /** 更新名称与描述。 */
+    DifyWorkflowEntity updateMetadata(long workspaceId, long id, DifyWorkflowMetaRequest request);
+
+    /** 导入原始 DSL，返回归一化图与诊断，由调用方决定是否持久化。 */
+    DifyImportResult importWorkflow(long workspaceId, String yaml);
+
+    /** 导入并持久化草稿：draftJson 存归一化图，诊断嵌入 _importDiagnostics。 */
+    DifyWorkflowEntity importDraft(long workspaceId, DifyWorkflowImportRequest request);
+
+    DifyWorkflowEntity saveDraft(long workspaceId, long id, DifyWorkflowDraftRequest request);
+
+    /** 重新校验草稿并返回诊断列表。 */
+    DifyImportResult compileDraft(long workspaceId, long id);
+
+    /** 按归一化图导出 DSL 0.6.0。 */
+    String exportWorkflow(long workspaceId, long id);
+
+    DifyModelMappingEntity upsertModelMapping(long workspaceId, DifyModelMappingRequest request);
+
+    List<DifyModelMappingEntity> listModelMappings(long workspaceId);
+
+    /** 执行一次运行并落库轨迹、输出与会话变量。 */
+    DifyRunExecutionResponse startRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request);
+
+    /** 中止运行（首版仅标记状态，不打断已开始的同步执行）。 */
+    DifyRunExecutionResponse abortRun(long workspaceId, long runId);
+
+    /** 从上次失败节点重跑。 */
+    DifyRunExecutionResponse retryRunFromFailedNode(long workspaceId, long runId);
+
+    /** 查询运行记录与节点轨迹。 */
+    DifyRunExecutionResponse getRun(long workspaceId, long runId);
+}

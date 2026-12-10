@@ -1,0 +1,529 @@
+package vip.mate.workflow.dify.service;
+
+// 修改人:祝奔；时间：2026-12-09T01:51:30.341Z；修改原因/内容：第2步实现 Dify 工作流基础持久化服务；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T02:08:06.344Z；修改原因/内容：第3步接入 DSL 导入器、校验器与导出器；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T04:30:10.344Z；修改原因/内容：第11步接入运行持久化、中止、重跑与会话变量写回；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T04:36:25.811Z；修改原因/内容：首次运行草稿时自动创建修订快照以满足 revision_id 非空约束；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：实现创建、复制、软删除、覆盖导入、元数据更新并记录最后修改人；代码来源：AI生成
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
+import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowImportRequest;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowRunRequest;
+import vip.mate.workflow.dify.dto.DifyImportDiagnostic;
+import vip.mate.workflow.dify.dto.DifyImportResult;
+import vip.mate.workflow.dify.model.*;
+import vip.mate.workflow.dify.parser.DifyDslExporter;
+import vip.mate.workflow.dify.parser.DifyDslImporter;
+import vip.mate.workflow.dify.parser.DifyGraphValidator;
+import vip.mate.workflow.dify.repository.*;
+import vip.mate.workflow.dify.runtime.*;
+import vip.mate.workflow.dify.runtime.nodes.DifyNodeRegistries;
+import vip.mate.workflow.runtime.PayloadStore;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+@Service
+@RequiredArgsConstructor
+public class DefaultDifyWorkflowService implements DifyWorkflowService {
+
+    private final DifyWorkflowMapper workflowMapper;
+    private final DifyModelMappingMapper modelMappingMapper;
+    private final DifyDslImporter difyDslImporter;
+    private final DifyDslExporter difyDslExporter;
+    private final ObjectMapper objectMapper;
+    private final DifyWorkflowRunMapper runMapper;
+    private final DifyWorkflowRevisionMapper revisionMapper;
+    private final DifyNodeExecutionMapper nodeExecutionMapper;
+    private final DifyConversationStateMapper conversationStateMapper;
+    private final PayloadStore payloadStore;
+    private final DifyLlmPort llmPort;
+    private final DifyHttpPort httpPort;
+    private final DifyCodeExecutorPort codeExecutorPort;
+    private final DifyModelMappingPort modelMappingPort;
+
+    @Override
+    public List<DifyWorkflowEntity> listByWorkspace(long workspaceId) {
+        return workflowMapper.selectList(new LambdaQueryWrapper<DifyWorkflowEntity>()
+                .eq(DifyWorkflowEntity::getWorkspaceId, workspaceId)
+                .and(w -> w.isNull(DifyWorkflowEntity::getDeleted)
+                        .or().eq(DifyWorkflowEntity::getDeleted, 0))
+                .orderByDesc(DifyWorkflowEntity::getUpdateTime, DifyWorkflowEntity::getId));
+    }
+
+    @Override
+    public DifyWorkflowEntity getById(long workspaceId, long id) {
+        return workflowMapper.selectOne(new LambdaQueryWrapper<DifyWorkflowEntity>()
+                .eq(DifyWorkflowEntity::getWorkspaceId, workspaceId)
+                .eq(DifyWorkflowEntity::getId, id)
+                .and(w -> w.isNull(DifyWorkflowEntity::getDeleted)
+                        .or().eq(DifyWorkflowEntity::getDeleted, 0)));
+    }
+
+    @Override
+    @Transactional
+    public DifyWorkflowEntity create(long workspaceId, DifyWorkflowCreateRequest request) {
+        DifyWorkflowCreateRequest payload = request == null ? new DifyWorkflowCreateRequest() : request;
+        String name = requireName(payload.getName());
+        requireUniqueName(workspaceId, name, null);
+        DifyWorkflowEntity entity = new DifyWorkflowEntity();
+        entity.setWorkspaceId(workspaceId);
+        entity.setName(name);
+        entity.setDescription(trimToNull(payload.getDescription()));
+        entity.setMode(normalizeMode(payload.getMode()));
+        entity.setDraftJson("{}");
+        entity.setDeleted(0);
+        entity.setUpdatedBy(currentUsername());
+        workflowMapper.insert(entity);
+        return entity;
+    }
+
+    @Override
+    @Transactional
+    public DifyWorkflowEntity copy(long workspaceId, long id, DifyWorkflowMetaRequest request) {
+        DifyWorkflowEntity source = requireWorkflow(workspaceId, id);
+        String requestedName = request == null ? null : request.getName();
+        String name = requestedName == null || requestedName.isBlank()
+                ? uniqueCopyName(workspaceId, source.getName()) : requestedName.trim();
+        requireUniqueName(workspaceId, name, null);
+
+        DifyWorkflowEntity copy = new DifyWorkflowEntity();
+        copy.setWorkspaceId(workspaceId);
+        copy.setName(name);
+        copy.setDescription(request != null && request.getDescription() != null
+                ? request.getDescription() : source.getDescription());
+        copy.setMode(source.getMode());
+        copy.setDraftJson(source.getDraftJson());
+        copy.setImportedDslVersion(source.getImportedDslVersion());
+        copy.setDeleted(0);
+        copy.setUpdatedBy(currentUsername());
+        workflowMapper.insert(copy);
+        return copy;
+    }
+
+    @Override
+    @Transactional
+    public void delete(long workspaceId, long id) {
+        DifyWorkflowEntity entity = requireWorkflow(workspaceId, id);
+        // 唯一索引包含 deleted；改名后再软删，避免同名删除行阻塞后续创建。
+        String name = entity.getName() == null ? "workflow" : entity.getName();
+        entity.setName(name.substring(0, Math.min(name.length(), 100)) + "#" + entity.getId());
+        entity.setDeleted(1);
+        entity.setUpdatedBy(currentUsername());
+        workflowMapper.updateById(entity);
+    }
+
+    @Override
+    @Transactional
+    public DifyWorkflowEntity importInto(long workspaceId, long id, String yaml) {
+        DifyWorkflowEntity entity = requireWorkflow(workspaceId, id);
+        DifyImportResult imported = difyDslImporter.importDsl(yaml, workspaceId);
+        ObjectNode graph;
+        try {
+            graph = (ObjectNode) objectMapper.readTree(imported.graphJson());
+        } catch (Exception e) {
+            throw new IllegalArgumentException("归一化图 JSON 解析失败", e);
+        }
+        graph.set("_importDiagnostics", objectMapper.valueToTree(imported.diagnostics()));
+        entity.setDraftJson(graph.toString());
+        entity.setMode(imported.mode());
+        entity.setImportedDslVersion(imported.importedVersion());
+        entity.setUpdatedBy(currentUsername());
+        workflowMapper.updateById(entity);
+        return entity;
+    }
+
+    @Override
+    @Transactional
+    public DifyWorkflowEntity updateMetadata(long workspaceId, long id, DifyWorkflowMetaRequest request) {
+        DifyWorkflowEntity entity = requireWorkflow(workspaceId, id);
+        if (request == null) return entity;
+        if (request.getName() != null && !request.getName().isBlank()) {
+            String name = request.getName().trim();
+            requireUniqueName(workspaceId, name, id);
+            entity.setName(name);
+        }
+        if (request.getDescription() != null) entity.setDescription(trimToNull(request.getDescription()));
+        entity.setUpdatedBy(currentUsername());
+        workflowMapper.updateById(entity);
+        return entity;
+    }
+
+    @Override
+    public DifyImportResult importWorkflow(long workspaceId, String yaml) {
+        return difyDslImporter.importDsl(yaml, workspaceId);
+    }
+
+    @Override
+    @Transactional
+    public DifyWorkflowEntity importDraft(long workspaceId, DifyWorkflowImportRequest request) {
+        DifyImportResult imported = difyDslImporter.importDsl(request.getYaml(), workspaceId);
+        ObjectNode graph;
+        try {
+            graph = (ObjectNode) objectMapper.readTree(imported.graphJson());
+        } catch (Exception e) {
+            throw new IllegalArgumentException("归一化图 JSON 解析失败", e);
+        }
+        graph.set("_importDiagnostics", objectMapper.valueToTree(imported.diagnostics()));
+
+        DifyWorkflowEntity entity = new DifyWorkflowEntity();
+        entity.setWorkspaceId(workspaceId);
+        entity.setName(request.getName() == null || request.getName().isBlank()
+                ? imported.appName() : request.getName());
+        entity.setMode(imported.mode());
+        entity.setDraftJson(graph.toString());
+        entity.setImportedDslVersion(imported.importedVersion());
+        entity.setDeleted(0);
+        entity.setUpdatedBy(currentUsername());
+        workflowMapper.insert(entity);
+        return entity;
+    }
+
+    @Override
+    public DifyImportResult compileDraft(long workspaceId, long id) {
+        DifyWorkflowEntity entity = getById(workspaceId, id);
+        if (entity == null) {
+            throw new IllegalArgumentException("Dify 工作流不存在: " + id);
+        }
+        try {
+            ObjectNode graph = (ObjectNode) objectMapper.readTree(entity.getDraftJson());
+            List<DifyImportDiagnostic> diagnostics = new ArrayList<>();
+            JsonNode stored = graph.path("_importDiagnostics");
+            if (stored.isArray()) {
+                for (JsonNode item : stored) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.valueOf(item.path("severity").asText("ERROR")),
+                            item.path("code").asText(""),
+                            item.path("nodeId").asText(null),
+                            item.path("nodeType").asText(null),
+                            item.path("field").asText(null),
+                            item.path("message").asText("")));
+                }
+            }
+            JsonNode workflowGraph = graph.path("workflow").path("graph");
+            if (workflowGraph.isObject()) {
+                DifyGraphValidator.validate(workflowGraph, entity.getMode(), diagnostics);
+            }
+            return new DifyImportResult(
+                    entity.getDraftJson(), entity.getName(), entity.getMode(),
+                    entity.getImportedDslVersion(), DifyDslImporter.TARGET_DSL_VERSION, diagnostics);
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("编译草稿失败", e);
+        }
+    }
+
+    @Override
+    public String exportWorkflow(long workspaceId, long id) {
+        DifyWorkflowEntity entity = getById(workspaceId, id);
+        if (entity == null) {
+            throw new IllegalArgumentException("Dify 工作流不存在: " + id);
+        }
+        return difyDslExporter.export(entity.getDraftJson());
+    }
+
+    @Override
+    @Transactional
+    public DifyWorkflowEntity saveDraft(long workspaceId, long id, DifyWorkflowDraftRequest request) {
+        DifyWorkflowEntity entity = getById(workspaceId, id);
+        if (entity == null) {
+            return null;
+        }
+        entity.setDraftJson(request.getGraphJson());
+        entity.setImportedDslVersion(request.getImportedDslVersion());
+        entity.setUpdatedBy(currentUsername());
+        workflowMapper.updateById(entity);
+        return entity;
+    }
+
+    @Override
+    @Transactional
+    public DifyModelMappingEntity upsertModelMapping(long workspaceId, DifyModelMappingRequest request) {
+        DifyModelMappingEntity existing = modelMappingMapper.selectOne(
+                new LambdaQueryWrapper<DifyModelMappingEntity>()
+                        .eq(DifyModelMappingEntity::getWorkspaceId, workspaceId)
+                        .eq(DifyModelMappingEntity::getDifyProvider, request.getDifyProvider())
+                        .eq(DifyModelMappingEntity::getDifyModel, request.getDifyModel()));
+
+        DifyModelMappingEntity entity = existing == null ? new DifyModelMappingEntity() : existing;
+        entity.setWorkspaceId(workspaceId);
+        entity.setDifyProvider(request.getDifyProvider());
+        entity.setDifyModel(request.getDifyModel());
+        entity.setProviderId(request.getProviderId());
+        entity.setModelId(request.getModelId());
+        entity.setPriority(request.getPriority() == null ? 0 : request.getPriority());
+
+        if (existing == null) {
+            modelMappingMapper.insert(entity);
+        } else {
+            modelMappingMapper.updateById(entity);
+        }
+        return entity;
+    }
+
+    @Override
+    public List<DifyModelMappingEntity> listModelMappings(long workspaceId) {
+        return modelMappingMapper.selectList(new LambdaQueryWrapper<DifyModelMappingEntity>()
+                .eq(DifyModelMappingEntity::getWorkspaceId, workspaceId)
+                .orderByAsc(DifyModelMappingEntity::getDifyProvider, DifyModelMappingEntity::getDifyModel));
+    }
+
+    @Override
+    @Transactional
+    public DifyRunExecutionResponse startRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request) {
+        DifyWorkflowEntity workflow = getById(workspaceId, workflowId);
+        if (workflow == null) {
+            throw new IllegalArgumentException("Dify 工作流不存在: " + workflowId);
+        }
+        Long revisionId = workflow.getLatestRevisionId();
+        if (revisionId == null) {
+            DifyWorkflowRevisionEntity revision = new DifyWorkflowRevisionEntity();
+            revision.setWorkflowId(workflowId);
+            revision.setRevision(1);
+            revision.setGraphJson(workflow.getDraftJson());
+            revision.setDslVersion(DifyDslImporter.TARGET_DSL_VERSION);
+            revision.setImportedDslVersion(workflow.getImportedDslVersion());
+            revisionMapper.insert(revision);
+            revisionId = revision.getId();
+            workflow.setLatestRevisionId(revisionId);
+            workflowMapper.updateById(workflow);
+        }
+
+        DifyWorkflowRunEntity run = new DifyWorkflowRunEntity();
+        run.setWorkflowId(workflowId);
+        run.setRevisionId(revisionId);
+        run.setWorkspaceId(workspaceId);
+        run.setConversationId(request.getConversationId());
+        run.setState("RUNNING");
+        run.setMode(workflow.getMode());
+        run.setStartedAt(LocalDateTime.now());
+        run.setDeleted(0);
+        runMapper.insert(run);
+
+        DifyRunContext context = new DifyRunContext(
+                workflow.getDraftJson(), request.getInputsJson(), null);
+        run.setInputRef(payloadStore.storeJson(workspaceId, context));
+        runMapper.updateById(run);
+        return execute(run, context, null);
+    }
+
+    @Override
+    @Transactional
+    public DifyRunExecutionResponse abortRun(long workspaceId, long runId) {
+        DifyWorkflowRunEntity run = requireRun(workspaceId, runId);
+        run.setState("ABORTED");
+        run.setCompletedAt(LocalDateTime.now());
+        runMapper.updateById(run);
+        return toResponse(run, nodeExecutions(runId));
+    }
+
+    @Override
+    @Transactional
+    public DifyRunExecutionResponse retryRunFromFailedNode(long workspaceId, long runId) {
+        DifyWorkflowRunEntity run = requireRun(workspaceId, runId);
+        DifyRunContext context = payloadStore.readJson(run.getInputRef(), DifyRunContext.class);
+        if (context == null || context.failedNodeId() == null || context.failedNodeId().isBlank()) {
+            throw new IllegalArgumentException("运行没有可重跑的失败节点: " + runId);
+        }
+        return execute(run, context, context.failedNodeId());
+    }
+
+    @Override
+    public DifyRunExecutionResponse getRun(long workspaceId, long runId) {
+        return toResponse(requireRun(workspaceId, runId), nodeExecutions(runId));
+    }
+
+    private DifyWorkflowEntity requireWorkflow(long workspaceId, long id) {
+        DifyWorkflowEntity entity = getById(workspaceId, id);
+        if (entity == null) {
+            throw new IllegalArgumentException("Dify 工作流不存在: " + id);
+        }
+        return entity;
+    }
+
+    private String requireName(String name) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("工作流名称不能为空");
+        }
+        return name.trim();
+    }
+
+    private String trimToNull(String text) {
+        if (text == null || text.isBlank()) return null;
+        return text.trim();
+    }
+
+    private String normalizeMode(String mode) {
+        return mode == null || mode.isBlank() ? "workflow" : mode.trim();
+    }
+
+    private void requireUniqueName(long workspaceId, String name, Long excludeId) {
+        DifyWorkflowEntity existing = workflowMapper.selectOne(new LambdaQueryWrapper<DifyWorkflowEntity>()
+                .select(DifyWorkflowEntity::getId)
+                .eq(DifyWorkflowEntity::getWorkspaceId, workspaceId)
+                .eq(DifyWorkflowEntity::getName, name)
+                .eq(DifyWorkflowEntity::getDeleted, 0)
+                .ne(excludeId != null, DifyWorkflowEntity::getId, excludeId)
+                .last("LIMIT 1"));
+        if (existing != null) {
+            throw new IllegalArgumentException("工作流名称已存在: " + name);
+        }
+    }
+
+    private String uniqueCopyName(long workspaceId, String sourceName) {
+        String base = (sourceName == null || sourceName.isBlank() ? "workflow" : sourceName.trim());
+        if (base.length() > 118) base = base.substring(0, 118);
+        String candidate = base + " (副本)";
+        int suffix = 2;
+        while (hasName(workspaceId, candidate)) {
+            String tail = " (副本" + suffix + ")";
+            candidate = base.substring(0, Math.min(base.length(), 128 - tail.length())) + tail;
+            suffix++;
+        }
+        return candidate;
+    }
+
+    private boolean hasName(long workspaceId, String name) {
+        return workflowMapper.selectCount(new LambdaQueryWrapper<DifyWorkflowEntity>()
+                .eq(DifyWorkflowEntity::getWorkspaceId, workspaceId)
+                .eq(DifyWorkflowEntity::getName, name)
+                .eq(DifyWorkflowEntity::getDeleted, 0)) > 0;
+    }
+
+    /** 优先取 Spring Security 用户名；系统/匿名调用回退为 system。 */
+    private String currentUsername() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) return "system";
+        Object principal = auth.getPrincipal();
+        if (principal == null || "anonymousUser".equals(principal)) return "system";
+        String name = auth.getName();
+        return name == null || name.isBlank() ? "system" : name;
+    }
+
+    private DifyWorkflowRunEntity requireRun(long workspaceId, long runId) {
+        DifyWorkflowRunEntity run = runMapper.selectOne(new LambdaQueryWrapper<DifyWorkflowRunEntity>()
+                .eq(DifyWorkflowRunEntity::getWorkspaceId, workspaceId)
+                .eq(DifyWorkflowRunEntity::getId, runId));
+        if (run == null) {
+            throw new IllegalArgumentException("Dify 运行不存在: " + runId);
+        }
+        return run;
+    }
+
+    private List<DifyNodeExecutionEntity> nodeExecutions(long runId) {
+        return nodeExecutionMapper.selectList(new LambdaQueryWrapper<DifyNodeExecutionEntity>()
+                .eq(DifyNodeExecutionEntity::getRunId, runId)
+                .orderByAsc(DifyNodeExecutionEntity::getId));
+    }
+
+    private DifyRunExecutionResponse toResponse(DifyWorkflowRunEntity run,
+                                                 List<DifyNodeExecutionEntity> executions) {
+        String output = null;
+        if (run.getOutputRef() != null && !run.getOutputRef().isBlank()) {
+            output = payloadStore.readString(run.getOutputRef());
+        }
+        return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
+                null, output, executions);
+    }
+
+    private DifyRunExecutionResponse execute(DifyWorkflowRunEntity run, DifyRunContext context,
+                                             String startNodeId) {
+        try {
+            JsonNode root = objectMapper.readTree(context.graphJson());
+            JsonNode graph = root.path("workflow").path("graph");
+            DifyGraphConfig config = DifyGraphConfig.defaults();
+            DifyNodeRegistry registry = DifyNodeRegistries.withIteration(
+                    DifyNodeRegistries.full(llmPort, modelMappingPort, httpPort, codeExecutorPort),
+                    graph, config);
+
+            Map<String, Object> systemInputs = new LinkedHashMap<>();
+            if (context.inputsJson() != null && !context.inputsJson().isBlank()) {
+                JsonNode inputs = objectMapper.readTree(context.inputsJson());
+                if (inputs.isObject()) {
+                    inputs.fields().forEachRemaining(entry -> systemInputs.put(entry.getKey(), entry.getValue()));
+                }
+            }
+            DifyVariablePool pool = DifyVariablePool.fromGraph(root, systemInputs, objectMapper);
+
+            DifyRunResult result = new DifyGraphEngine(graph, registry, pool, objectMapper, config,
+                    run.getId(), run.getConversationId(), run.getWorkspaceId(), startNodeId).run();
+
+            for (DifyNodeExecutionRecord record : result.nodeExecutions()) {
+                DifyNodeExecutionEntity entity = new DifyNodeExecutionEntity();
+                entity.setRunId(run.getId());
+                entity.setNodeId(record.nodeId());
+                entity.setNodeType(record.nodeType());
+                entity.setStatus(record.status());
+                entity.setInputJson(null);
+                entity.setOutputJson(record.outputs() == null ? null : record.outputs().toString());
+                entity.setErrorMessage(record.errorMessage());
+                entity.setElapsedMs(record.elapsedMs());
+                entity.setIterationIndex(record.iterationIndex());
+                nodeExecutionMapper.insert(entity);
+            }
+
+            DifyRunContext updated = new DifyRunContext(
+                    context.graphJson(), context.inputsJson(), result.failedNodeId());
+            run.setInputRef(payloadStore.storeJson(run.getWorkspaceId(), updated));
+            run.setState(result.succeeded() ? "COMPLETED" : "FAILED");
+            run.setErrorMessage(result.errorMessage());
+            run.setOutputRef(payloadStore.storeJson(run.getWorkspaceId(), result.outputs()));
+            run.setCompletedAt(LocalDateTime.now());
+            runMapper.updateById(run);
+
+            writeConversationVariables(run, pool);
+            return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
+                    result.failedNodeId(), payloadStore.readString(run.getOutputRef()), nodeExecutions(run.getId()));
+        } catch (Exception e) {
+            run.setState("FAILED");
+            run.setErrorMessage(e.getMessage());
+            run.setCompletedAt(LocalDateTime.now());
+            runMapper.updateById(run);
+            return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
+                    startNodeId, null, nodeExecutions(run.getId()));
+        }
+    }
+
+    /** advanced-chat 会话变量跨 run 写回；按 (workspace, workflow, conversation, name)  upsert。 */
+    private void writeConversationVariables(DifyWorkflowRunEntity run, DifyVariablePool pool) {
+        if (run.getConversationId() == null || run.getConversationId().isBlank()) {
+            return;
+        }
+        pool.getByPrefix(DifyVariablePool.CONVERSATION).forEach((name, value) -> {
+            DifyConversationStateEntity existing = conversationStateMapper.selectOne(
+                    new LambdaQueryWrapper<DifyConversationStateEntity>()
+                            .eq(DifyConversationStateEntity::getWorkspaceId, run.getWorkspaceId())
+                            .eq(DifyConversationStateEntity::getWorkflowId, run.getWorkflowId())
+                            .eq(DifyConversationStateEntity::getConversationId, run.getConversationId())
+                            .eq(DifyConversationStateEntity::getVariableName, name));
+            DifyConversationStateEntity entity = existing == null ? new DifyConversationStateEntity() : existing;
+            entity.setWorkspaceId(run.getWorkspaceId());
+            entity.setWorkflowId(run.getWorkflowId());
+            entity.setConversationId(run.getConversationId());
+            entity.setVariableName(name);
+            entity.setValueJson(value == null ? null : value.toString());
+            if (existing == null) {
+                conversationStateMapper.insert(entity);
+            } else {
+                conversationStateMapper.updateById(entity);
+            }
+        });
+    }
+}

@@ -1,0 +1,97 @@
+# 派生夹具：基于 simple_passthrough_workflow.yml 构造，用于覆盖旧版 variable-assigner 节点
+app:
+  description: Synthetic fixture for legacy variable-assigner
+  icon: 🤖
+  icon_background: '#FFEAD5'
+  mode: workflow
+  name: synthetic-variable-assigner-legacy
+  use_icon_as_answer_icon: false
+dependencies: []
+kind: app
+version: 0.3.1
+workflow:
+  conversation_variables:
+  - id: conv-str
+    name: str
+    value_type: string
+    value: ''
+  environment_variables: []
+  features:
+    file_upload:
+      enabled: false
+    opening_statement: ''
+    retriever_resource:
+      enabled: true
+    sensitive_word_avoidance:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    suggested_questions: []
+    text_to_speech:
+      enabled: false
+  graph:
+    edges:
+    - data: {isInIteration: false, isInLoop: false, sourceType: start, targetType: variable-assigner}
+      id: edge-start-assigner
+      source: 'start-1'
+      sourceHandle: source
+      target: 'assigner-1'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data: {isInIteration: false, isInLoop: false, sourceType: variable-assigner, targetType: end}
+      id: edge-assigner-end
+      source: 'assigner-1'
+      sourceHandle: source
+      target: 'end-1'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    nodes:
+    - data:
+        desc: ''
+        selected: false
+        title: Start
+        type: start
+        variables:
+        - {label: query, max_length: null, options: [], required: true, type: text-input, variable: query}
+      height: 90
+      id: 'start-1'
+      position: {x: 30, y: 227}
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        assigned_variable_selector: [conversation, str]
+        desc: ''
+        input_variable_selector: ['start-1', query]
+        selected: false
+        title: Variable Assigner (legacy)
+        type: variable-assigner
+        write_mode: over-write
+      height: 90
+      id: 'assigner-1'
+      position: {x: 334, y: 227}
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        desc: ''
+        outputs:
+        - {value_selector: ['start-1', query], value_type: string, variable: query}
+        selected: false
+        title: End
+        type: end
+      height: 90
+      id: 'end-1'
+      position: {x: 638, y: 227}
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    viewport: {x: 0, y: 0, zoom: 0.7}

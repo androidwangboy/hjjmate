@@ -1,4 +1,6 @@
-import { createRouter, createWebHistory } from 'vue-router'
+// 修改人:祝奔；时间：2026-12-09T05:57:00.070Z；修改原因/内容：第12步以带类型常量承载灰度路由，避免数组联合类型退化；代码来源：AI生成
+
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { withCtx } from '@/utils/appPaths'
 import { ElMessage } from 'element-plus'
 import type { Capability } from '@/composables/capabilities'
@@ -14,6 +16,14 @@ declare module 'vue-router' {
     requireAdmin?: boolean
     requiredCapability?: Capability
   }
+}
+
+const difyWorkflowEnabled = import.meta.env.VITE_DIFY_WORKFLOW_ENABLED !== 'false'
+const difyWorkflowRoute: RouteRecordRaw = {
+  path: 'difyworkflow',
+  name: 'DifyWorkFlow',
+  component: () => import('@/views/DifyWorkFlow.vue'),
+  meta: { title: 'DifyWorkFlow', requiredCapability: 'manage:agents' },
 }
 
 const router = createRouter({
@@ -79,6 +89,7 @@ const router = createRouter({
           component: () => import('@/views/Scheduler/index.vue'),
           meta: { title: 'Scheduler', requiredCapability: 'manage:agents' },
         },
+        ...(difyWorkflowEnabled ? [difyWorkflowRoute] : []),
         {
           // Live runtime view folded into the Agents page as a sub-view.
           // Kept as a redirect so old links / bookmarks still resolve.
