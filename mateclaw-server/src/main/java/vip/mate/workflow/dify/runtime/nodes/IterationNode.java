@@ -6,6 +6,8 @@ package vip.mate.workflow.dify.runtime.nodes;
 // 修改人:祝奔；时间：2026-12-09T03:33:33.381Z；修改原因/内容：子图节点副本移除 parentId，避免被引擎当作子节点跳过；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T09:11:09.856Z；修改原因/内容：iterator_selector 校验失败时带出实际 selector，便于定位配置错误；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T10:15:53.215Z；修改原因/内容：output_selector 缺失回退 item，并兼容旧草稿把 answer 输出写成 output 的 selector；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-10T10:32:54.236Z；修改原因/内容：修复迭代 output_selector 输出名与节点实际写入键不一致导致取空：统一走容错解析，兼容 answer/output 别名、常见输出键与节点唯一输出；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-10T10:36:29.317Z；修改原因/内容：唯一输出回退改为按实际键读取以保留 Segment 类型；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -15,6 +17,7 @@ import vip.mate.workflow.dify.runtime.*;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** iteration 容器节点：每项创建独立变量池副本，从 start_node_id 进入子图顺序执行。 */
@@ -80,13 +83,7 @@ public class IterationNode implements DifyNode {
                     outputSelector = ObjectMapperHolder.MAPPER.createArrayNode().add(iterationId).add("item");
                 }
                 List<String> outputParts = parts(outputSelector);
-                DifySegment output = childPool.get(outputParts);
-                // 旧草稿常把 answer 节点输出写成 output；服务端实际键为 answer，这里做兼容。
-                if (output == null && outputParts.size() >= 2 && "output".equals(outputParts.get(1))) {
-                    List<String> alias = new ArrayList<>(outputParts);
-                    alias.set(1, "answer");
-                    output = childPool.get(alias);
-                }
+                DifySegment output = resolveOutput(childPool, outputParts);
                 outputs.add(output == null || output.value() == null
                         ? ObjectMapperHolder.MAPPER.nullNode() : output.value().deepCopy());
             } else if ("terminated".equals(errorMode)) {
@@ -147,6 +144,35 @@ public class IterationNode implements DifyNode {
             }
         }
         return true;
+    }
+
+    /**
+     * 解析迭代输出：先按 selector 精确取值；取不到时兼容 answer 节点的 output 别名、
+     * 常见输出键以及节点实际写入的唯一变量，避免界面声明名与运行时键不一致导致输出为 null。
+     */
+    private static DifySegment resolveOutput(DifyVariablePool pool, List<String> selector) {
+        DifySegment exact = pool.get(selector);
+        if (exact != null || selector.size() < 2) {
+            return exact;
+        }
+        String nodeId = selector.get(0);
+        String name = selector.get(1);
+        if ("output".equals(name)) {
+            DifySegment alias = pool.get(List.of(nodeId, "answer"));
+            if (alias != null) {
+                return alias;
+            }
+        }
+        Map<String, JsonNode> nodeOutputs = pool.getByPrefix(nodeId);
+        for (String candidate : List.of("answer", "result", "text", "output")) {
+            if (!candidate.equals(name)) {
+                DifySegment fallback = pool.get(List.of(nodeId, candidate));
+                if (fallback != null) {
+                    return fallback;
+                }
+            }
+        }
+        return nodeOutputs.isEmpty() ? null : pool.get(List.of(nodeId, nodeOutputs.keySet().iterator().next()));
     }
 
     private static List<String> parts(JsonNode selector) {

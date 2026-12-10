@@ -5,6 +5,7 @@ package vip.mate.workflow.dify;
 // 修改人:祝奔；时间：2026-12-09T03:33:57.182Z；修改原因/内容：增加 end 节点以输出迭代聚合结果；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T09:31:51.735Z；修改原因/内容：覆盖 output_selector 缺失时回退到 item 的行为；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T10:15:53.215Z；修改原因/内容：覆盖 answer 节点 output selector 别名解析；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-10T10:33:18.221Z；修改原因/内容：覆盖界面生成 answer-2 节点且 selector 名与运行时键不一致时迭代输出回退；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -65,6 +66,19 @@ class DifyIterationNodeTest {
     @Test
     void answerNodeOutputSelectorAliasResolvesAnswerKey() throws Exception {
         JsonNode graph = graph("answer", "terminated");
+        DifyRunResult result = run(graph);
+
+        assertTrue(result.succeeded(), result.errorMessage());
+        assertEquals(3, result.outputs().path("output").size());
+        assertTrue(result.outputs().path("output").get(0).isTextual());
+    }
+
+    @Test
+    void declaredOutputNameFallsBackToAnswerNodeRuntimeKey() throws Exception {
+        JsonNode graph = objectMapper.readTree(graph("answer", "terminated").toString()
+                .replace("template-1", "answer-2")
+                .replace("\"output_selector\":[\"answer-2\",\"output\"]",
+                        "\"output_selector\":[\"answer-2\",\"结果\"]"));
         DifyRunResult result = run(graph);
 
         assertTrue(result.succeeded(), result.errorMessage());
