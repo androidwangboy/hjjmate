@@ -119,7 +119,8 @@ class DifyIterationNodeTest {
                 request -> new DifyHttpPort.Response(200, "{}", Map.of()),
                 (language, code, inputs, timeout) -> objectMapper.createObjectNode(),
                 (agentId, prompt, conversationId, workspaceId) ->
-                        new DifyAgentPort.AgentReply("ok", "", Map.of()));
+                        new DifyAgentPort.AgentReply("ok", "", Map.of()),
+                request -> new DifyKnowledgeRetrievalPort.RetrievalResult(java.util.List.of()));
         if (addFailingNode) {
             registry.register(new DifyNode() {
                 @Override public String type() { return "failing-node"; }

@@ -5172,8 +5172,13 @@ export default {
       opLessEqual: '小于等于',
       opEmpty: '为空',
       opNotEmpty: '不为空',
-      datasetIds: '知识库 ID',
+      // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点改为知识库单选与单条输入变量，并补充中文检索模式文案；代码来源：AI生成
+      datasetIds: '知识库',
       queryVariable: '查询变量',
+      kbPlaceholder: '请选择知识库',
+      // 修改人:祝奔；时间：2026-12-11T07:03:08.745Z；修改原因/内容：检索模式文案改为语义检索与混合检索，与服务端检索方式一致；代码来源：AI生成
+      retrievalModeSemantic: '语义检索',
+      retrievalModeHybrid: '混合检索',
       retrievalMode: '检索模式',
       topK: '召回条数',
       scoreThreshold: '相似度阈值',

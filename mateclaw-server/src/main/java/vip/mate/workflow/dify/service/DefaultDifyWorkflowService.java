@@ -59,6 +59,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     private final DifyCodeExecutorPort codeExecutorPort;
     private final DifyModelMappingPort modelMappingPort;
     private final DifyAgentPort agentPort;
+    // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：注入知识检索端口用于构建含知识检索节点的运行时注册表；代码来源：AI生成
+    private final DifyKnowledgeRetrievalPort knowledgeRetrievalPort;
 
     @Override
     public List<DifyWorkflowEntity> listByWorkspace(long workspaceId) {
@@ -209,6 +211,9 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             JsonNode stored = graph.path("_importDiagnostics");
             if (stored.isArray()) {
                 for (JsonNode item : stored) {
+                    // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点已支持，忽略历史草稿中遗留的“不支持节点”诊断；代码来源：AI生成
+                    if (DifyImportDiagnostic.UNSUPPORTED_NODE.equals(item.path("code").asText(""))
+                            && "knowledge-retrieval".equals(item.path("nodeType").asText(null))) continue;
                     diagnostics.add(new DifyImportDiagnostic(
                             DifyImportDiagnostic.Severity.valueOf(item.path("severity").asText("ERROR")),
                             item.path("code").asText(""),
@@ -452,7 +457,7 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             JsonNode graph = root.path("workflow").path("graph");
             DifyGraphConfig config = DifyGraphConfig.defaults();
             DifyNodeRegistry registry = DifyNodeRegistries.withIteration(
-                    DifyNodeRegistries.full(llmPort, modelMappingPort, httpPort, codeExecutorPort, agentPort),
+                    DifyNodeRegistries.full(llmPort, modelMappingPort, httpPort, codeExecutorPort, agentPort, knowledgeRetrievalPort),
                     graph, config);
 
             Map<String, Object> systemInputs = new LinkedHashMap<>();

@@ -263,6 +263,16 @@ const DEFAULT_DATA: Record<string, Record<string, unknown>> = {
   'if-else': { type: 'if-else', title: 'IF/ELSE', cases: [] },
   code: { type: 'code', title: 'Code', code_language: 'python3', code: 'def main():\n    return {}', outputs: {}, variables: [] },
   'http-request': { type: 'http-request', title: 'HTTP', method: 'GET', url: '', headers: '{}', params: '{}' },
+  // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：新增知识检索节点默认数据，包含单条输入变量与检索配置；代码来源：AI生成
+  'knowledge-retrieval': {
+    type: 'knowledge-retrieval',
+    title: 'Knowledge Retrieval',
+    desc: '',
+    dataset_ids: [],
+    variables: [],
+    retrieval_mode: 'multiple',
+    multiple_retrieval_config: { top_k: 5, score_threshold: 0.5 },
+  },
   'template-transform': { type: 'template-transform', title: 'Template', template: '', variables: [] },
   iteration: {
     type: 'iteration',
@@ -474,6 +484,8 @@ export function nodeOutputKeys(node: DifyRawNode): string[] {
       break
     case 'if-else': addAll(['result', 'selected_case_id']); break
     case 'http-request': addAll(['status_code', 'body', 'headers', 'json']); break
+    // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：输出键与服务端知识检索节点的 result/text/count 对齐；代码来源：AI生成
+    case 'knowledge-retrieval': addAll(['result', 'text', 'count']); break
     case 'iteration': addAll(['item', 'index', 'output']); break
     case 'template-transform': addAll(['output']); break
     case 'code': if (!fields.size) addAll(['result']); break

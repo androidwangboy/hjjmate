@@ -85,7 +85,7 @@ public class AgentNode implements DifyNode {
                 }
                 outputs.set("json", parsed);
             } catch (Exception e) {
-                log.warn("专家节点解析结构化json:{} 异常", jsonText , e);
+                log.warn("专家节点解析结构化json:{} 异常", text , e);
                 diagnostics.add("JSON 解析失败，已降级为 text: " + e.getMessage());
             }
         }

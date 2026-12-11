@@ -46,6 +46,8 @@
   <!-- 修改人:祝奔；时间：2026-12-10T10:15:53.215Z；修改原因/内容：节点输出变量列表改用服务端真实输出键，避免引用不存在的 output；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-11T01:04:47.792Z；修改原因/内容：移除迭代节点属性面板中已不需要的输入变量与输出变量配置项；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：新增专家节点：已启用专家下拉、用户提示词插入变量与输出格式配置；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点属性改为知识库单选、单条输入变量与中文检索模式；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-11T07:03:08.745Z；修改原因/内容：修正知识库下拉受控属性以回显已选知识库；代码来源：AI生成 -->
   <div class="mc-page-shell" @click="closeMenus">
     <div class="mc-page-frame">
       <div class="mc-page-inner dify-page">
@@ -285,6 +287,26 @@
                     <option v-for="opt in modelSelectOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
                   </select>
                 </label>
+                <label v-else-if="field.type === 'kb'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <el-select
+                    :model-value="kbSelectValue(field)"
+                    filterable
+                    clearable
+                    :placeholder="t('difyWorkflow.fields.kbPlaceholder')"
+                    @change="onKbSelect(field, $event)"
+                  >
+                    <el-option v-for="kb in kbOptions" :key="kb.id" :label="kb.name" :value="String(kb.id)" />
+                  </el-select>
+                </label>
+                <label v-else-if="field.type === 'localizedSelect'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <select :value="fieldValue(field)" @change="onFieldInput(field, $event)">
+                    <option v-for="opt in field.options ?? []" :key="opt" :value="opt">
+                      {{ t(`difyWorkflow.fields.${field.labelKeys?.[opt] ?? opt}`) }}
+                    </option>
+                  </select>
+                </label>
                 <label v-else-if="field.type === 'select'" class="field">
                   <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
                   <select :value="fieldValue(field)" @change="onFieldInput(field, $event)">
@@ -329,7 +351,11 @@
                     </div>
                     <button class="row-delete" :title="t('difyWorkflow.deleteVariable')" @click="deleteVariableRow(field, idx)">✕</button>
                   </div>
-                  <button class="link-btn" @click="addVariableRow(field)">+ {{ t('difyWorkflow.addVariable') }}</button>
+                  <button
+                    v-if="!field.maxRows || variableRows(field).length < field.maxRows"
+                    class="link-btn"
+                    @click="addVariableRow(field)"
+                  >+ {{ t('difyWorkflow.addVariable') }}</button>
                 </div>
                 <div v-else-if="field.type === 'selector'" class="selector-field">
                   <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
@@ -690,6 +716,7 @@ import {
   agentApi,
   difyWorkflowApi,
   modelApi,
+  wikiApi,
   type DifyCompileResult,
   type DifyImportDiagnostic,
   type DifyRunExecutionResponse,
@@ -754,6 +781,8 @@ const debugInputs = ref<Record<string, any>>({})
 const debugMessages = ref<Array<{ role: 'user' | 'assistant'; content: string }>>([])
 const modelOptions = ref<Array<{ provider: string; modelName: string; label: string; value: string }>>([])
 const expertOptions = ref<Array<{ id: string | number; name: string; description?: string }>>([])
+// 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：加载当前项目知识库列表供知识检索节点单选；代码来源：AI生成
+const kbOptions = ref<Array<{ id: string | number; name: string }>>([])
 const childNodeTarget = ref<{ iterationId: string; startNodeId: string } | null>(null)
 const childNodeModalOpen = ref(false)
 
@@ -784,7 +813,7 @@ provide(difyNodeAddChildKey, ({ iterationId, startNodeId }) => {
 const nodeTypes = { dify: markRaw(DifyNode) }
 const defaultEdgeOptions = { type: 'default' as const, style: { stroke: 'var(--mc-border)', strokeWidth: 2 } }
 //去掉'template-transform'节点
-const addableTypes = ['start', 'end', 'answer', 'llm', 'agent', 'if-else', 'code', 'http-request', 'iteration']
+const addableTypes = ['start', 'end', 'answer', 'llm', 'agent', 'if-else', 'code', 'http-request', 'iteration', 'knowledge-retrieval']
 const addableChildTypes = addableTypes.filter((type) => type !== 'start' && type !== 'iteration')
 
 const selectedNode = computed<any | null>(
@@ -816,12 +845,15 @@ const startVariables = computed<Array<Record<string, any>>>(() => {
   return Array.isArray(raw?.variables) ? raw.variables : []
 })
 
-type NodeFieldType = 'text' | 'number' | 'boolean' | 'textarea' | 'select' | 'model' | 'agent' | 'json' | 'vars' | 'prompts' | 'textWithVars' | 'selector' | 'conditions'
+// 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：字段定义增加知识库单选、本地化下拉与最大行数限制；代码来源：AI生成
+type NodeFieldType = 'text' | 'number' | 'boolean' | 'textarea' | 'select' | 'localizedSelect' | 'kb' | 'model' | 'agent' | 'json' | 'vars' | 'prompts' | 'textWithVars' | 'selector' | 'conditions'
 interface NodeField {
   key: string
   path: string
   type: NodeFieldType
   options?: string[]
+  labelKeys?: Record<string, string>
+  maxRows?: number
   min?: number
   max?: number
   step?: number
@@ -854,12 +886,20 @@ const NODE_FIELDS: Record<string, NodeField[]> = {
     { key: 'body', path: 'body', type: 'json' },
   ],
   'if-else': [{ key: 'cases', path: 'cases', type: 'conditions' }],
+  // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点接入知识库列表、单条输入变量与中文检索模式，并限制召回条数/阈值下限；代码来源：AI生成
+  // 修改人:祝奔；时间：2026-12-11T07:03:08.745Z；修改原因/内容：检索模式文案调整为语义检索与混合检索；代码来源：AI生成
   'knowledge-retrieval': [
-    { key: 'datasetIds', path: 'dataset_ids', type: 'json' },
-    { key: 'queryVariable', path: 'query_variable_selector', type: 'json' },
-    { key: 'retrievalMode', path: 'retrieval_mode', type: 'select', options: ['single', 'multiple'] },
-    { key: 'topK', path: 'multiple_retrieval_config.top_k', type: 'number' },
-    { key: 'scoreThreshold', path: 'multiple_retrieval_config.score_threshold', type: 'number' },
+    { key: 'datasetIds', path: 'dataset_ids', type: 'kb' },
+    { key: 'inputVars', path: 'variables', type: 'vars', maxRows: 1 },
+    {
+      key: 'retrievalMode',
+      path: 'retrieval_mode',
+      type: 'localizedSelect',
+      options: ['single', 'multiple'],
+      labelKeys: { single: 'retrievalModeSemantic', multiple: 'retrievalModeHybrid' },
+    },
+    { key: 'topK', path: 'multiple_retrieval_config.top_k', type: 'number', min: 1 },
+    { key: 'scoreThreshold', path: 'multiple_retrieval_config.score_threshold', type: 'number', min: 0, max: 1, step: 0.05 },
   ],
   'template-transform': [
     { key: 'template', path: 'template', type: 'textarea' },
@@ -1263,6 +1303,8 @@ function nextVariableName(rows: Array<Record<string, any>>): string {
 
 function addVariableRow(field: NodeField) {
   const rows = variableRows(field)
+  // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点的输入变量只允许一条；代码来源：AI生成
+  if (field.maxRows && rows.length >= field.maxRows) return
   const name = nextVariableName(rows)
   rows.push(isMapField(field)
     ? { __key: name, name, type: 'string', children: null }
@@ -2059,6 +2101,33 @@ function copySelector(selector: string) {
   navigator.clipboard?.writeText(`{{#${selector}#}}`)
 }
 
+// 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识库单选回显与写入，dataset_ids 保持数组以兼容 Dify DSL；代码来源：AI生成
+function kbSelectValue(field: NodeField): string {
+  const value = getByPath(rawNodeData(), field.path)
+  if (Array.isArray(value)) return value.length ? String(value[0]) : ''
+  return value == null ? '' : String(value)
+}
+
+function onKbSelect(field: NodeField, selected: string | number | null) {
+  const data = { ...rawNodeData() }
+  const kbId = selected == null || selected === '' ? '' : String(selected)
+  const kb = kbOptions.value.find((o) => String(o.id) === kbId)
+  setByPath(data, field.path, kbId ? [kbId] : [])
+  setByPath(data, 'dataset_name', kb?.name ?? '')
+  writeNodeData(data)
+}
+
+async function loadKBs() {
+  try {
+    const res: any = await wikiApi.listKBs()
+    kbOptions.value = ((res?.data ?? []) as Array<Record<string, any>>)
+      .map((kb) => ({ id: kb.id, name: String(kb.name ?? kb.id ?? '') }))
+      .filter((o) => o.id !== undefined && o.id !== null && o.name)
+  } catch {
+    kbOptions.value = []
+  }
+}
+
 async function loadModelOptions() {
   try {
     const res: any = await modelApi.listActiveModels()
@@ -2088,7 +2157,7 @@ async function loadExpertOptions() {
 
 onMounted(async () => {
   await reload()
-  await Promise.all([loadModelOptions(), loadExpertOptions()])
+  await Promise.all([loadModelOptions(), loadExpertOptions(), loadKBs()])
 })
 </script>
 

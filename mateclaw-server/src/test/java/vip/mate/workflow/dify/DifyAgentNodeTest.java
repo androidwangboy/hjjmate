@@ -115,7 +115,8 @@ class DifyAgentNodeTest {
                 (DifyModelMappingPort) (workspaceId, provider, model) -> Optional.empty(),
                 request -> new DifyHttpPort.Response(200, "{}", Map.of()),
                 (language, code, inputs, timeout) -> objectMapper.createObjectNode(),
-                port);
+                port,
+                request -> new DifyKnowledgeRetrievalPort.RetrievalResult(java.util.List.of()));
         return new DifyGraphEngine(graph, registry, pool, objectMapper,
                 new DifyGraphConfig(4, 0L, 1000), 1L, null, 42L).run();
     }

@@ -31,16 +31,17 @@ class DifyFixtureMatrixTest {
     private static final Set<String> SUPPORTED_MODES = Set.of("workflow", "advanced-chat");
 
     /** 首版 16 类节点，与修订稿第七节一致。 */
+    // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点已支持，测试清单同步移出延期节点；代码来源：AI生成
     private static final Set<String> FIRST_VERSION_NODES = Set.of(
             "start", "end", "answer", "llm", "if-else", "code", "http-request",
             "template-transform", "question-classifier", "parameter-extractor",
             "variable-aggregator", "variable-assigner", "assigner", "list-operator",
-            "iteration", "iteration-start");
+            "iteration", "iteration-start", "knowledge-retrieval");
 
     /** 明确延期、导入时必须报错的节点。 */
     private static final Set<String> DEFERRED_NODES = Set.of(
             "loop", "loop-start", "loop-end", "human-input", "document-extractor",
-            "agent", "datasource", "tool", "knowledge-retrieval");
+            "agent", "datasource", "tool");
 
     private record Fixture(String file, String version, String mode, Set<String> nodeTypes,
                            int nodeCount, int edgeCount, boolean hasConversationVariables) {

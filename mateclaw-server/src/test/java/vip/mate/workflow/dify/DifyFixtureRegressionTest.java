@@ -73,7 +73,8 @@ class DifyFixtureRegressionTest {
                         request -> new DifyHttpPort.Response(200, "{}", Map.of()),
                         new DefaultDifyCodeExecutorPort(new SkillScriptExecutionService(), objectMapper),
                         (agentId, prompt, conversationId, workspaceId) ->
-                                new DifyAgentPort.AgentReply("ok", "", Map.of())),
+                                new DifyAgentPort.AgentReply("ok", "", Map.of()),
+                        request -> new DifyKnowledgeRetrievalPort.RetrievalResult(java.util.List.of())),
                 graph, config);
         return new DifyGraphEngine(graph, registry, pool, objectMapper, config, 1L, null, 1L).run();
     }

@@ -4,6 +4,7 @@ package vip.mate.workflow.dify;
 // 修改人:祝奔；时间：2026-12-09T03:02:55.524Z；修改原因/内容：结构化输出测试补齐开关与 schema 字段；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T03:08:03.333Z；修改原因/内容：修正测试替身中的受检异常编译错误；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-11T01:47:54.457Z；修改原因/内容：注册表增加专家节点端口参数并提供测试桩；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：能力节点测试补齐知识检索端口参数与节点类型；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -172,9 +173,10 @@ class DifyCapabilityNodesTest {
                 request -> new DifyHttpPort.Response(200, "{}", Map.of()),
                 (language, code, inputs, timeout) -> objectMapper.createObjectNode(),
                 (agentId, prompt, conversationId, workspaceId) ->
-                        new DifyAgentPort.AgentReply("ok", "", Map.of()));
+                        new DifyAgentPort.AgentReply("ok", "", Map.of()),
+                request -> new DifyKnowledgeRetrievalPort.RetrievalResult(List.of()));
         for (String type : List.of("llm", "question-classifier", "parameter-extractor",
-                "http-request", "code", "agent")) {
+                "http-request", "code", "agent", "knowledge-retrieval")) {
             assertTrue(registry.supports(type), "缺少能力节点: " + type);
         }
     }

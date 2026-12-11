@@ -5082,8 +5082,13 @@ export default {
       opLessEqual: 'Less or equal',
       opEmpty: 'Is empty',
       opNotEmpty: 'Is not empty',
-      datasetIds: 'Dataset IDs',
+      // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点改为知识库单选与单条输入变量，并补充中文检索模式文案；代码来源：AI生成
+      datasetIds: 'Knowledge base',
       queryVariable: 'Query variable',
+      kbPlaceholder: 'Select a knowledge base',
+      // 修改人:祝奔；时间：2026-12-11T07:03:08.745Z；修改原因/内容：检索模式文案改为语义检索与混合检索，与服务端检索方式一致；代码来源：AI生成
+      retrievalModeSemantic: 'Semantic retrieval',
+      retrievalModeHybrid: 'Hybrid retrieval',
       retrievalMode: 'Retrieval mode',
       topK: 'Top K',
       scoreThreshold: 'Score threshold',

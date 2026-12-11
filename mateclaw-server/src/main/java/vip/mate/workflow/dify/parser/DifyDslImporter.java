@@ -29,15 +29,16 @@ public class DifyDslImporter {
     private static final Set<String> SUPPORTED_VERSIONS = Set.of("0.3.1", "0.4.0", "0.5.0", "0.6.0");
     private static final Set<String> SUPPORTED_MODES = Set.of("workflow", "advanced-chat");
 
+    // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：knowledge-retrieval 已支持，移出延期节点并纳入支持清单；代码来源：AI生成
     private static final Set<String> FIRST_VERSION_NODES = Set.of(
             "start", "end", "answer", "llm", "if-else", "code", "http-request",
             "template-transform", "question-classifier", "parameter-extractor",
             "variable-aggregator", "variable-assigner", "assigner", "list-operator",
-            "iteration", "iteration-start");
+            "iteration", "iteration-start", "knowledge-retrieval");
 
     private static final Set<String> DEFERRED_NODES = Set.of(
             "loop", "loop-start", "loop-end", "human-input", "document-extractor",
-            "agent", "datasource", "tool", "knowledge-retrieval");
+            "agent", "datasource", "tool");
 
     private static final Set<String> MODEL_NODES = Set.of("llm", "question-classifier", "parameter-extractor");
     private static final ObjectNode DEFAULT_RETRY_CONFIG;
