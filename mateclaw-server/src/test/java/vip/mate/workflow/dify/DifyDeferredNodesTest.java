@@ -3,6 +3,7 @@ package vip.mate.workflow.dify;
 // 修改人:祝奔；时间：2026-12-09T03:17:54.448Z；修改原因/内容：第8步验证 tool/knowledge-retrieval 导入显式报错且未注册节点；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-11T01:47:54.457Z；修改原因/内容：专家节点已在运行时注册，更新断言并补齐端口参数；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点已支持，更新导入与注册断言；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：mcp 节点已支持，更新导入白名单与注册断言；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,6 +52,13 @@ class DifyDeferredNodesTest {
     }
 
     @Test
+    void mcpNodeIsAccepted() {
+        DifyImportResult result = importer.importDsl(dsl("mcp"), 1L);
+        assertTrue(result.errors().stream().noneMatch(d ->
+                "mcp".equals(d.nodeType()) && DifyImportDiagnostic.UNSUPPORTED_NODE.equals(d.code())));
+    }
+
+    @Test
     void deferredNodesAreNotRegisteredInEngine() {
         DifyNodeRegistry registry = DifyNodeRegistries.full(
                 (providerId, modelId, messages, params) -> "ok",
@@ -64,6 +72,7 @@ class DifyDeferredNodesTest {
         assertFalse(registry.supports("tool"));
         assertTrue(registry.supports("knowledge-retrieval"));
         assertTrue(registry.supports("agent"));
+        assertTrue(registry.supports("mcp"));
         assertFalse(registry.supports("loop"));
     }
 

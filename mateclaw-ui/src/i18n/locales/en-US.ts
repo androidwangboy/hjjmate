@@ -5114,6 +5114,19 @@ export default {
       removePrompt: 'Remove message',
       role: 'Role',
       text: 'Text',
+      // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：新增 MCP 节点属性与级联选择文案；代码来源：AI生成
+      mcpServer: 'MCP connection',
+      mcpTool: 'Tool method',
+      mcpToolParams: 'Tool arguments',
+      selectMcpServer: 'Select an enabled MCP connection',
+      selectMcpTool: 'Select a tool method',
+      noMcpServers: 'No enabled MCP connections',
+      noMcpTools: 'No tools available for this connection',
+      mcpParamsEmpty: 'This tool needs no arguments',
+      mcpParamRequired: 'Required',
+      mcpParamDesc: 'Description',
+      selectArgVariable: 'Select variable',
+      clearArgValue: 'Clear value',
     },
     variables: 'Variable selector',
     upstream: 'Upstream outputs',
@@ -5151,6 +5164,7 @@ export default {
       'list-operator': 'List Operator', iteration: 'Iteration', 'iteration-start': 'Iteration Start',
       // 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：专家节点类型文案改为 Expert；代码来源：AI生成
       tool: 'Tool', 'knowledge-retrieval': 'Knowledge Retrieval', 'doc-extractor': 'Doc Extractor', agent: 'Expert',
+      mcp: 'MCP Tool',
     },
   },
 } as const

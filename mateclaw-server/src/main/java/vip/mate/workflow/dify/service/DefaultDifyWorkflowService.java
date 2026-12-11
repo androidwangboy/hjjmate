@@ -6,6 +6,7 @@ package vip.mate.workflow.dify.service;
 // 修改人:祝奔；时间：2026-12-09T04:36:25.811Z；修改原因/内容：首次运行草稿时自动创建修订快照以满足 revision_id 非空约束；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：实现创建、复制、软删除、覆盖导入、元数据更新并记录最后修改人；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-11T01:46:58.991Z；修改原因/内容：注入专家调用端口，供 Dify 工作流注册 agent 节点；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：注入 MCP 调用端口，供 Dify 工作流注册 mcp 节点；代码来源：AI生成
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -61,6 +62,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     private final DifyAgentPort agentPort;
     // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：注入知识检索端口用于构建含知识检索节点的运行时注册表；代码来源：AI生成
     private final DifyKnowledgeRetrievalPort knowledgeRetrievalPort;
+    // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：注入 MCP 调用端口用于构建含 mcp 节点的运行时注册表；代码来源：AI生成
+    private final DifyMcpPort mcpPort;
 
     @Override
     public List<DifyWorkflowEntity> listByWorkspace(long workspaceId) {
@@ -457,7 +460,7 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             JsonNode graph = root.path("workflow").path("graph");
             DifyGraphConfig config = DifyGraphConfig.defaults();
             DifyNodeRegistry registry = DifyNodeRegistries.withIteration(
-                    DifyNodeRegistries.full(llmPort, modelMappingPort, httpPort, codeExecutorPort, agentPort, knowledgeRetrievalPort),
+                    DifyNodeRegistries.full(llmPort, modelMappingPort, httpPort, codeExecutorPort, agentPort, knowledgeRetrievalPort, mcpPort),
                     graph, config);
 
             Map<String, Object> systemInputs = new LinkedHashMap<>();

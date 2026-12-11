@@ -7,6 +7,7 @@
   <!-- 修改人:祝奔；时间：2026-12-10T08:05:28.300Z；修改原因/内容：iteration-start 节点上方增加加号按钮，用于选择并添加迭代子节点；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：专家节点摘要显示已选专家名并补充图标配色；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点摘要显示已选知识库并补充图标配色；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：MCP 节点显示连接与方法摘要并补充图标配色；代码来源：AI生成 -->
   <div ref="rootEl" class="dify-node" :class="[`dify-${data.nodeType}`, { 'is-selected': selected }]">
     <!-- 迭代容器：只画外框和标题，子节点由 Vue Flow 按 parentNode 定位在容器内部 -->
     <template v-if="data.nodeType === 'iteration'">
@@ -170,6 +171,7 @@ const ICON_LETTERS: Record<string, string> = {
   'knowledge-retrieval': 'KB',
   'doc-extractor': 'DOC',
   agent: 'AG',
+  mcp: 'MCP',
 }
 
 const iconLetter = computed(() => ICON_LETTERS[data.value.nodeType] ?? '?')
@@ -210,6 +212,9 @@ const summary = computed(() => {
       const ids = Array.isArray(raw.dataset_ids) ? raw.dataset_ids : []
       return String(raw.dataset_name ?? ids[0] ?? t('difyWorkflow.nodeTypes.knowledge-retrieval'))
     }
+    case 'mcp':
+      return [raw.server_name, raw.tool_name].filter(Boolean).join(' / ')
+        || t('difyWorkflow.nodeTypes.mcp')
     default:
       return data.value.nodeId
   }
@@ -248,6 +253,7 @@ const summary = computed(() => {
 .dify-http-request .dify-node-icon { background: #8b5cf6; font-size: 8px; }
 .dify-agent .dify-node-icon { background: #0ea5e9; font-size: 8px; }
 .dify-knowledge-retrieval .dify-node-icon { background: #10b981; font-size: 8px; }
+.dify-mcp .dify-node-icon { background: #f43f5e; font-size: 8px; }
 .dify-node-heading { min-width: 0; flex: 1; }
 .dify-node-title { font-size: 13px; font-weight: 700; color: var(--mc-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dify-node-type { font-size: 10px; color: var(--mc-text-tertiary); text-transform: uppercase; letter-spacing: .04em; }

@@ -2,6 +2,7 @@ package vip.mate.workflow.dify.parser;
 
 // 修改人:祝奔；时间：2026-12-09T02:06:19.635Z；修改原因/内容：第3步实现 Dify DSL 导入器：版本归一化、节点/边字段补齐、密钥脱敏、模型引用解析、结构化诊断；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T02:11:58.367Z；修改原因/内容：修正模型映射 Optional 解包逻辑；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：将 mcp 节点纳入导入白名单；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,7 +35,7 @@ public class DifyDslImporter {
             "start", "end", "answer", "llm", "if-else", "code", "http-request",
             "template-transform", "question-classifier", "parameter-extractor",
             "variable-aggregator", "variable-assigner", "assigner", "list-operator",
-            "iteration", "iteration-start", "knowledge-retrieval");
+            "iteration", "iteration-start", "knowledge-retrieval", "mcp");
 
     private static final Set<String> DEFERRED_NODES = Set.of(
             "loop", "loop-start", "loop-end", "human-input", "document-extractor",

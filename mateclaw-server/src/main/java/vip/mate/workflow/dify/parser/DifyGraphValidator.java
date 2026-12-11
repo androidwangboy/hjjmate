@@ -4,12 +4,15 @@ package vip.mate.workflow.dify.parser;
 // 修改人:祝奔；时间：2026-12-10T09:11:09.856Z；修改原因/内容：编译阶段校验迭代节点的 iterator_selector 与 start_node_id；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T09:31:51.735Z；修改原因/内容：迭代节点缺少 output_selector 时给出编译警告；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-11T01:46:58.991Z；修改原因/内容：编译阶段校验专家节点的 agent_id 与提示词；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：编译阶段校验 MCP 节点的连接/方法配置与参数变量引用；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
 import vip.mate.workflow.dify.dto.DifyImportDiagnostic;
 
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** 归一化后的图结构校验：节点唯一性、边端点、入口与出口。 */
@@ -88,6 +91,22 @@ public final class DifyGraphValidator {
                             "agent 节点需要配置用户提示词"));
                 }
             }
+            if ("mcp".equals(type)) {
+                if (node.path("data").path("server_id").asText("").isBlank()) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.ERROR,
+                            DifyImportDiagnostic.INVALID_SCHEMA,
+                            id, type, "data.server_id",
+                            "mcp 节点需要选择已启用的 MCP 连接"));
+                }
+                if (node.path("data").path("tool_name").asText("").isBlank()) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.ERROR,
+                            DifyImportDiagnostic.INVALID_SCHEMA,
+                            id, type, "data.tool_name",
+                            "mcp 节点需要选择 MCP 方法"));
+                }
+            }
         }
 
         for (JsonNode edge : edges) {
@@ -111,6 +130,39 @@ public final class DifyGraphValidator {
                             DifyImportDiagnostic.Severity.ERROR,
                             DifyImportDiagnostic.INVALID_SCHEMA,
                             target, null, "edge.target", "边引用了不存在目标节点: " + target));
+                }
+            }
+        }
+
+        // mcp 节点入参变量引用需指向存在的上游节点或系统变量，避免运行时才暴露缺失变量。
+        for (JsonNode node : nodes) {
+            String nodeId = node.path("id").asText("");
+            if (!"mcp".equals(node.path("data").path("type").asText(""))) continue;
+            JsonNode parameters = node.path("data").path("tool_parameters");
+            if (!parameters.isObject()) continue;
+            Iterator<Map.Entry<String, JsonNode>> iterator = parameters.fields();
+            while (iterator.hasNext()) {
+                Map.Entry<String, JsonNode> entry = iterator.next();
+                JsonNode config = entry.getValue();
+                if (!config.isObject() || !"variable".equals(config.path("value_type").asText(""))) continue;
+                JsonNode selector = config.path("value_selector");
+                String fieldPath = "data.tool_parameters." + entry.getKey() + ".value_selector";
+                if (!selector.isArray() || selector.size() < 2) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.ERROR,
+                            DifyImportDiagnostic.UNKNOWN_VARIABLE,
+                            nodeId, "mcp", fieldPath,
+                            "mcp 节点参数 " + entry.getKey() + " 需要绑定上游变量"));
+                    continue;
+                }
+                String upstream = selector.get(0).asText("");
+                if (!"sys".equals(upstream) && !"env".equals(upstream)
+                        && !"conversation".equals(upstream) && !nodeIds.contains(upstream)) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.ERROR,
+                            DifyImportDiagnostic.UNKNOWN_VARIABLE,
+                            nodeId, "mcp", fieldPath,
+                            "mcp 节点参数 " + entry.getKey() + " 引用了不存在的上游节点: " + upstream));
                 }
             }
         }

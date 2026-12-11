@@ -140,7 +140,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Run a Dify workflow")
     @PostMapping("/{id}/runs")
-    @RequireWorkspaceRole("admin")
     public R<DifyRunExecutionResponse> run(@RequestHeader("X-Workspace-Id") long workspaceId,
                                            @PathVariable long id,
                                            @RequestBody(required = false) DifyWorkflowRunRequest request) {
@@ -150,7 +149,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Get a Dify workflow run")
     @GetMapping("/runs/{runId}")
-    @RequireWorkspaceRole("admin")
     public R<DifyRunExecutionResponse> getRun(@RequestHeader("X-Workspace-Id") long workspaceId,
                                               @PathVariable long runId) {
         return R.ok(workflowService.getRun(workspaceId, runId));
@@ -158,7 +156,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Abort a Dify workflow run")
     @PostMapping("/runs/{runId}/abort")
-    @RequireWorkspaceRole("admin")
     public R<DifyRunExecutionResponse> abortRun(@RequestHeader("X-Workspace-Id") long workspaceId,
                                                 @PathVariable long runId) {
         return R.ok(workflowService.abortRun(workspaceId, runId));
@@ -166,7 +163,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Retry a Dify workflow run from its failed node")
     @PostMapping("/runs/{runId}/retry")
-    @RequireWorkspaceRole("admin")
     public R<DifyRunExecutionResponse> retryRun(@RequestHeader("X-Workspace-Id") long workspaceId,
                                                 @PathVariable long runId) {
         return R.ok(workflowService.retryRunFromFailedNode(workspaceId, runId));
@@ -174,7 +170,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Export Dify DSL 0.6.0")
     @PostMapping("/{id}/export")
-    @RequireWorkspaceRole("admin")
     public R<String> export(@RequestHeader("X-Workspace-Id") long workspaceId,
                             @PathVariable long id) {
         return R.ok(workflowService.exportWorkflow(workspaceId, id));
@@ -182,14 +177,12 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Debug a single node (step 10)")
     @PostMapping("/{id}/nodes/{nodeId}/debug")
-    @RequireWorkspaceRole("admin")
     public R<?> debugNode(@PathVariable long id, @PathVariable String nodeId) {
         return NOT_IMPLEMENTED;
     }
 
     @Operation(summary = "List workspace model mappings")
     @GetMapping("/model-mappings")
-    @RequireWorkspaceRole("admin")
     public R<List<DifyModelMappingEntity>> listModelMappings(
             @RequestHeader("X-Workspace-Id") long workspaceId) {
         return R.ok(workflowService.listModelMappings(workspaceId));
@@ -197,7 +190,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Upsert a workspace model mapping")
     @PostMapping("/model-mappings")
-    @RequireWorkspaceRole("admin")
     public R<DifyModelMappingEntity> upsertModelMapping(
             @RequestHeader("X-Workspace-Id") long workspaceId,
             @RequestBody DifyModelMappingRequest request) {

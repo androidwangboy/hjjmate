@@ -14,6 +14,7 @@
 // 修改人:祝奔；时间：2026-12-10T09:31:51.735Z；修改原因/内容：迭代节点默认数据增加 output_selector 字段；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T10:15:53.215Z；修改原因/内容：按服务端实际写入的变量键生成节点输出列表，修正 answer 等节点变量引用；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：新增 agent 专家节点默认数据，并让其输出变量列表与服务端实际写入键一致；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：新增 MCP 节点默认数据并暴露固定 result 输出键；代码来源：AI生成
 
 import { computed, type InjectionKey, type Ref } from 'vue'
 import { Position, type Connection, type Edge, type Node } from '@vue-flow/core'
@@ -273,6 +274,12 @@ const DEFAULT_DATA: Record<string, Record<string, unknown>> = {
     retrieval_mode: 'multiple',
     multiple_retrieval_config: { top_k: 5, score_threshold: 0.5 },
   },
+  // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：MCP 节点默认数据保留工具 schema 快照与按参数生成的入参配置；代码来源：AI生成
+  mcp: {
+    type: 'mcp', title: 'MCP', desc: '',
+    server_id: '', server_name: '', tool_name: '',
+    tool_schema_snapshot: null, tool_parameters: {},
+  },
   'template-transform': { type: 'template-transform', title: 'Template', template: '', variables: [] },
   iteration: {
     type: 'iteration',
@@ -486,6 +493,8 @@ export function nodeOutputKeys(node: DifyRawNode): string[] {
     case 'http-request': addAll(['status_code', 'body', 'headers', 'json']); break
     // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：输出键与服务端知识检索节点的 result/text/count 对齐；代码来源：AI生成
     case 'knowledge-retrieval': addAll(['result', 'text', 'count']); break
+    // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：MCP 节点出参固定为 result JSON 数组；代码来源：AI生成
+    case 'mcp': addAll(['result']); break
     case 'iteration': addAll(['item', 'index', 'output']); break
     case 'template-transform': addAll(['output']); break
     case 'code': if (!fields.size) addAll(['result']); break

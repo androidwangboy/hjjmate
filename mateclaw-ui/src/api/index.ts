@@ -628,6 +628,13 @@ export const channelApi = {
 }
 
 // ==================== MCP Server ====================
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：新增 MCP 工具描述类型与工具清单接口，供 Dify MCP 节点选择方法；代码来源：AI生成
+export interface McpToolDescriptor {
+  name: string
+  description?: string
+  inputSchema?: Record<string, any>
+}
+
 export const mcpApi = {
   list: () => http.get('/mcp/servers'),
   get: (id: string | number) => http.get(`/mcp/servers/${id}`),
@@ -637,6 +644,7 @@ export const mcpApi = {
   toggle: (id: string | number, enabled: boolean) =>
     http.put(`/mcp/servers/${id}/toggle?enabled=${enabled}`),
   test: (id: string | number) => http.post(`/mcp/servers/${id}/test`),
+  listTools: (id: string | number) => http.get(`/mcp/servers/${id}/tools`),
   refresh: () => http.post('/mcp/servers/refresh'),
   /** Set the whole server's tool disclosure tier ('core' | 'extension'). */
   setDisclosureTier: (id: string | number, tier: 'core' | 'extension') =>

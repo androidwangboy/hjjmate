@@ -1,5 +1,7 @@
 package vip.mate.tool.mcp.controller;
 
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：为 Dify MCP 节点放宽只读接口（列表/详情/工具清单）至 workspace member，写操作仍保持 admin；代码来源：AI生成
+
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -17,10 +19,9 @@ import vip.mate.workspace.core.annotation.RequireWorkspaceRole;
  * MCP Server 管理接口
  * <p>
  * 安全说明：MCP Server 配置涉及注册外部可执行进程（stdio command）和远程服务端点，
- * 属于系统管理级能力。当前所有 /api/v1/** 接口均需 authenticated（见 SecurityConfig），
- * 且系统仅有 admin 角色，因此已满足 admin-only 要求。
- * 若后续引入多用户/多角色，必须在此类上增加 @PreAuthorize("hasRole('ADMIN')") 并启用
- * {@code @EnableMethodSecurity}。
+ * 属于系统管理级能力。当前所有 /api/v1/** 接口均需 authenticated（见 SecurityConfig）。
+ * 只读接口（列表/详情/工具清单）放宽到 workspace member，供 Dify MCP 节点选择连接与方法；
+ * 写接口（创建/更新/删除/启停/测试/刷新/分级）仍要求 workspace admin。
  *
  * @author MateClaw Team
  */
@@ -35,14 +36,14 @@ public class McpServerController {
 
     @Operation(summary = "获取 MCP Server 列表")
     @GetMapping
-    @RequireWorkspaceRole("admin")
+    @RequireWorkspaceRole("member")
     public R<List<McpServerEntity>> list() {
         return R.ok(mcpServerService.sanitizeList(mcpServerService.listAll()));
     }
 
     @Operation(summary = "获取 MCP Server 详情")
     @GetMapping("/{id}")
-    @RequireWorkspaceRole("admin")
+    @RequireWorkspaceRole("member")
     public R<McpServerEntity> get(@PathVariable Long id) {
         return R.ok(mcpServerService.sanitize(mcpServerService.getById(id)));
     }
@@ -123,7 +124,7 @@ public class McpServerController {
      */
     @Operation(summary = "列出 MCP Server 已发现的工具")
     @GetMapping("/{id}/tools")
-    @RequireWorkspaceRole("admin")
+    @RequireWorkspaceRole("member")
     public R<List<McpToolDescriptor>> listTools(@PathVariable Long id) {
         return R.ok(mcpServerService.listToolsByServer(id));
     }

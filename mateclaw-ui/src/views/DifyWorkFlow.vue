@@ -389,6 +389,98 @@
                     >{{ opt.name }}</option>
                   </select>
                 </label>
+                <!-- 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：新增 MCP 节点级联配置：连接下拉、工具单选与按 schema 生成的入参编辑；代码来源：AI生成 -->
+                <label v-else-if="field.type === 'mcpServer'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <el-select
+                    :model-value="String(fieldValue(field) ?? '')"
+                    filterable
+                    clearable
+                    :placeholder="t('difyWorkflow.fields.selectMcpServer')"
+                    @change="onMcpServerSelect(field, $event)"
+                  >
+                    <el-option
+                      v-for="opt in mcpServerOptions"
+                      :key="String(opt.id)"
+                      :label="opt.name"
+                      :value="String(opt.id)"
+                    />
+                  </el-select>
+                </label>
+                <label v-else-if="field.type === 'mcpTool'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <el-select
+                    :model-value="String(fieldValue(field) ?? '')"
+                    filterable
+                    clearable
+                    :disabled="!mcpServerSelected"
+                    :placeholder="mcpServerSelected ? t('difyWorkflow.fields.selectMcpTool') : t('difyWorkflow.fields.selectMcpServer')"
+                    @change="onMcpToolSelect(field, $event)"
+                  >
+                    <el-option
+                      v-for="opt in mcpToolOptions"
+                      :key="opt.name"
+                      :label="opt.name"
+                      :value="opt.name"
+                      :title="opt.description || opt.name"
+                    />
+                  </el-select>
+                  <span v-if="mcpServerSelected && !mcpToolOptions.length" class="mcp-hint">{{ t('difyWorkflow.fields.noMcpTools') }}</span>
+                </label>
+                <div v-else-if="field.type === 'mcpArgs'" class="mcp-args-editor">
+                  <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
+                  <div v-if="!mcpArgRows.length" class="diag-empty">{{ t('difyWorkflow.fields.mcpParamsEmpty') }}</div>
+                  <div v-for="(row, idx) in mcpArgRows" :key="row.name" class="mcp-arg-row">
+                    <div class="mcp-arg-head">
+                      <span class="mcp-arg-name" :title="row.description">{{ row.name }}<em v-if="row.required"> *</em></span>
+                      <span class="mcp-arg-type">{{ row.type }}</span>
+                    </div>
+                    <div v-if="row.description" class="mcp-arg-desc" :title="row.description">{{ row.description }}</div>
+                    <div class="mcp-arg-modes" @click.stop>
+                      <label>
+                        <input type="radio" :name="`mcp-arg-mode-${idx}`" :checked="row.value_type === 'constant'" @change="setMcpArgMode(idx, 'constant')" />
+                        {{ t('difyWorkflow.fields.constant') }}
+                      </label>
+                      <label>
+                        <input type="radio" :name="`mcp-arg-mode-${idx}`" :checked="row.value_type === 'variable'" @change="setMcpArgMode(idx, 'variable')" />
+                        {{ t('difyWorkflow.fields.variable') }}
+                      </label>
+                    </div>
+                    <input
+                      v-if="row.value_type === 'constant' && !row.enum?.length"
+                      class="mcp-arg-value"
+                      :value="mcpArgValueText(row.value)"
+                      :placeholder="row.type"
+                      @change="onMcpArgConstant(idx, $event)"
+                    />
+                    <select
+                      v-else-if="row.value_type === 'constant'"
+                      class="mcp-arg-value"
+                      :value="String(row.value ?? '')"
+                      @change="onMcpArgConstant(idx, $event)"
+                    >
+                      <option v-for="v in row.enum" :key="String(v)" :value="String(v)">{{ String(v) }}</option>
+                    </select>
+                    <div v-else class="selector-combo">
+                      <input
+                        :value="mcpArgMenuIndex === idx ? mcpArgSearch : selectorLabel(row.value_selector)"
+                        :placeholder="t('difyWorkflow.fields.fieldSelector')"
+                        @focus="openMcpArgMenu(idx)"
+                        @input="onMcpArgSearch($event)"
+                        @click.stop
+                      />
+                      <div v-if="mcpArgMenuIndex === idx" class="selector-menu" @click.stop>
+                        <input v-model="mcpArgSearch" :placeholder="t('difyWorkflow.fields.fieldSelector')" />
+                        <div v-if="!filteredMcpArgOptions.length" class="diag-empty">{{ t('difyWorkflow.fields.noMatchingNodes') }}</div>
+                        <button
+                          v-for="opt in filteredMcpArgOptions"
+                          :key="`${opt.nodeId}-${opt.field}`"
+                          @click="chooseMcpArgVariable(idx, opt)"
+                        >{{ opt.label }}</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
                 <div v-else-if="field.type === 'textWithVars'" class="template-editor">
                   <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
                   <div class="prompt-insert">
@@ -715,8 +807,10 @@ import {
 import {
   agentApi,
   difyWorkflowApi,
+  mcpApi,
   modelApi,
   wikiApi,
+  type McpToolDescriptor,
   type DifyCompileResult,
   type DifyImportDiagnostic,
   type DifyRunExecutionResponse,
@@ -783,6 +877,23 @@ const modelOptions = ref<Array<{ provider: string; modelName: string; label: str
 const expertOptions = ref<Array<{ id: string | number; name: string; description?: string }>>([])
 // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：加载当前项目知识库列表供知识检索节点单选；代码来源：AI生成
 const kbOptions = ref<Array<{ id: string | number; name: string }>>([])
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：新增 MCP 连接/工具/入参级联配置状态；代码来源：AI生成
+interface McpServerOption { id: string | number; name: string }
+interface McpArgRow {
+  name: string
+  type: string
+  required: boolean
+  description: string
+  value_type: 'constant' | 'variable'
+  value: any
+  value_selector: string[]
+  enum?: any[]
+}
+const mcpServerOptions = ref<McpServerOption[]>([])
+const mcpToolOptions = ref<McpToolDescriptor[]>([])
+const mcpArgRows = ref<McpArgRow[]>([])
+const mcpArgMenuIndex = ref<number | null>(null)
+const mcpArgSearch = ref('')
 const childNodeTarget = ref<{ iterationId: string; startNodeId: string } | null>(null)
 const childNodeModalOpen = ref(false)
 
@@ -813,7 +924,8 @@ provide(difyNodeAddChildKey, ({ iterationId, startNodeId }) => {
 const nodeTypes = { dify: markRaw(DifyNode) }
 const defaultEdgeOptions = { type: 'default' as const, style: { stroke: 'var(--mc-border)', strokeWidth: 2 } }
 //去掉'template-transform'节点
-const addableTypes = ['start', 'end', 'answer', 'llm', 'agent', 'if-else', 'code', 'http-request', 'iteration', 'knowledge-retrieval']
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：画布新增 MCP 节点入口；代码来源：AI生成
+const addableTypes = ['start', 'end', 'answer', 'llm', 'agent', 'if-else', 'code', 'http-request', 'iteration', 'knowledge-retrieval', 'mcp']
 const addableChildTypes = addableTypes.filter((type) => type !== 'start' && type !== 'iteration')
 
 const selectedNode = computed<any | null>(
@@ -846,7 +958,8 @@ const startVariables = computed<Array<Record<string, any>>>(() => {
 })
 
 // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：字段定义增加知识库单选、本地化下拉与最大行数限制；代码来源：AI生成
-type NodeFieldType = 'text' | 'number' | 'boolean' | 'textarea' | 'select' | 'localizedSelect' | 'kb' | 'model' | 'agent' | 'json' | 'vars' | 'prompts' | 'textWithVars' | 'selector' | 'conditions'
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：字段类型增加 MCP 连接、工具与入参三类；代码来源：AI生成
+type NodeFieldType = 'text' | 'number' | 'boolean' | 'textarea' | 'select' | 'localizedSelect' | 'kb' | 'model' | 'agent' | 'json' | 'vars' | 'prompts' | 'textWithVars' | 'selector' | 'conditions' | 'mcpServer' | 'mcpTool' | 'mcpArgs'
 interface NodeField {
   key: string
   path: string
@@ -916,6 +1029,12 @@ const NODE_FIELDS: Record<string, NodeField[]> = {
   tool: [
     { key: 'toolName', path: 'tool_name', type: 'text' },
     { key: 'toolParams', path: 'tool_parameters', type: 'json' },
+  ],
+  // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：MCP 节点属性按连接→工具→入参顺序配置；代码来源：AI生成
+  mcp: [
+    { key: 'mcpServer', path: 'server_id', type: 'mcpServer' },
+    { key: 'mcpTool', path: 'tool_name', type: 'mcpTool' },
+    { key: 'mcpToolParams', path: 'tool_parameters', type: 'mcpArgs' },
   ],
   answer: [
     { key: 'answer', path: 'answer', type: 'textWithVars' }
@@ -1455,6 +1574,8 @@ function closeMenus() {
   answerVarMenuOpen.value = false
   pickMenuOpen.value = false
   conditionMenu.value = null
+  // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：关闭菜单时同步关闭 MCP 入参变量菜单；代码来源：AI生成
+  mcpArgMenuIndex.value = null
 }
 
 function onPaneContextMenu(event: MouseEvent) {
@@ -1677,6 +1798,8 @@ watch(draftJson, (value) => {
 watch(selectedNode, (node) => {
   const data = node?.data
   selectedNodeTitle.value = data?.title ?? ''
+  // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：切换节点时恢复 MCP 工具与入参配置；代码来源：AI生成
+  restoreMcpArgs()
 })
 
 async function persistDraft() {
@@ -2155,9 +2278,211 @@ async function loadExpertOptions() {
   }
 }
 
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：实现 MCP 节点连接/工具/入参的加载、回显与写入，入参支持变量绑定与常量；代码来源：AI生成
+const mcpServerSelected = computed(() => String(rawNodeData().server_id ?? '').trim() !== '')
+
+const filteredMcpArgOptions = computed<SelectorOption[]>(() => {
+  const q = mcpArgSearch.value.trim().toLowerCase()
+  return q ? selectorOptions.value.filter((opt) => opt.label.toLowerCase().includes(q)) : selectorOptions.value
+})
+
+async function loadMcpServers() {
+  try {
+    const res: any = await mcpApi.list()
+    mcpServerOptions.value = ((res?.data ?? []) as Array<Record<string, any>>)
+      .filter((s) => s?.enabled === true)
+      .map((s) => ({ id: s.id, name: String(s.name ?? s.id ?? '') }))
+      .filter((o) => o.id !== undefined && o.id !== null && o.name)
+  } catch {
+    mcpServerOptions.value = []
+  }
+}
+
+async function loadMcpTools(serverId: string | number) {
+  if (!serverId) {
+    mcpToolOptions.value = []
+    return
+  }
+  try {
+    const res: any = await mcpApi.listTools(serverId)
+    mcpToolOptions.value = ((res?.data ?? []) as McpToolDescriptor[])
+      .filter((tool) => tool && String(tool.name ?? '').trim())
+  } catch {
+    mcpToolOptions.value = []
+  }
+}
+
+function normalizeMcpType(prop: Record<string, any>): string {
+  const raw = String(prop?.type ?? 'string').toLowerCase()
+  if (raw === 'integer') return 'number'
+  if (raw === 'array') {
+    const itemType = String(prop?.items?.type ?? 'string').toLowerCase()
+    if (itemType === 'number' || itemType === 'integer') return 'array[number]'
+    if (itemType === 'object') return 'array[object]'
+    return 'array[string]'
+  }
+  return raw
+}
+
+function schemaToArgRows(schema: unknown): McpArgRow[] {
+  let parsed: any = schema
+  if (typeof parsed === 'string') {
+    try { parsed = JSON.parse(parsed) } catch { parsed = {} }
+  }
+  const properties = parsed && typeof parsed === 'object' && parsed.properties && typeof parsed.properties === 'object'
+    ? parsed.properties as Record<string, any>
+    : {}
+  const required = Array.isArray(parsed?.required) ? parsed.required.map((v: any) => String(v)) : []
+  return Object.entries(properties).map(([name, raw]) => {
+    const prop = raw && typeof raw === 'object' ? raw as Record<string, any> : {}
+    return {
+      name,
+      type: normalizeMcpType(prop),
+      required: required.includes(name),
+      description: String(prop.description ?? ''),
+      value_type: 'constant' as const,
+      value: '',
+      value_selector: [],
+      enum: Array.isArray(prop.enum) ? prop.enum : undefined,
+    }
+  })
+}
+
+function mcpArgValueText(value: any): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'object') {
+    try { return JSON.stringify(value) } catch { return String(value) }
+  }
+  return String(value)
+}
+
+function parseMcpArgValue(type: string, text: string): any {
+  if (type === 'number') {
+    const n = Number(text)
+    return text.trim() !== '' && !Number.isNaN(n) ? n : text
+  }
+  if (type === 'boolean') return text === 'true'
+  if (type === 'object' || type.startsWith('array[')) {
+    try { return JSON.parse(text) } catch { return text }
+  }
+  return text
+}
+
+function saveMcpArgRows() {
+  const data = { ...rawNodeData() }
+  const parameters: Record<string, any> = {}
+  mcpArgRows.value.forEach((row) => {
+    parameters[row.name] = {
+      type: row.type,
+      required: row.required,
+      description: row.description,
+      value_type: row.value_type,
+      value: row.value_type === 'constant' ? row.value : '',
+      value_selector: row.value_type === 'variable' ? [...row.value_selector] : [],
+    }
+  })
+  setByPath(data, 'tool_parameters', parameters)
+  writeNodeData(data)
+}
+
+function onMcpServerSelect(field: NodeField, selected: string | number | null) {
+  const id = selected == null || selected === '' ? '' : String(selected)
+  const server = mcpServerOptions.value.find((o) => String(o.id) === id)
+  const data = { ...rawNodeData() }
+  setByPath(data, field.path, id)
+  setByPath(data, 'server_name', server?.name ?? '')
+  setByPath(data, 'tool_name', '')
+  setByPath(data, 'tool_schema_snapshot', null)
+  setByPath(data, 'tool_parameters', {})
+  writeNodeData(data)
+  mcpArgRows.value = []
+  mcpArgMenuIndex.value = null
+  if (id) void loadMcpTools(id)
+}
+
+function onMcpToolSelect(field: NodeField, selected: string | number | null) {
+  const name = selected == null ? '' : String(selected)
+  const tool = mcpToolOptions.value.find((o) => o.name === name)
+  const rows = tool ? schemaToArgRows(tool.inputSchema) : []
+  const data = { ...rawNodeData() }
+  setByPath(data, field.path, name)
+  setByPath(data, 'tool_schema_snapshot', tool
+    ? { name: tool.name, description: tool.description ?? '', inputSchema: tool.inputSchema ?? {} }
+    : null)
+  writeNodeData(data)
+  mcpArgRows.value = rows
+  mcpArgMenuIndex.value = null
+  saveMcpArgRows()
+}
+
+function setMcpArgMode(index: number, mode: 'constant' | 'variable') {
+  const row = mcpArgRows.value[index]
+  if (!row) return
+  row.value_type = mode
+  if (mode === 'variable' && !row.value_selector.length) {
+    const first = selectorOptions.value[0]
+    if (first) row.value_selector = [...first.value]
+  }
+  saveMcpArgRows()
+}
+
+function onMcpArgConstant(index: number, event: Event) {
+  const row = mcpArgRows.value[index]
+  if (!row) return
+  const text = (event.target as HTMLInputElement | HTMLSelectElement).value
+  row.value = parseMcpArgValue(row.type, text)
+  saveMcpArgRows()
+}
+
+function openMcpArgMenu(index: number) {
+  mcpArgMenuIndex.value = index
+  mcpArgSearch.value = ''
+}
+
+function onMcpArgSearch(event: Event) {
+  mcpArgSearch.value = (event.target as HTMLInputElement).value
+}
+
+function chooseMcpArgVariable(index: number, option: SelectorOption) {
+  const row = mcpArgRows.value[index]
+  if (!row) return
+  row.value_selector = [...option.value]
+  row.value_type = 'variable'
+  saveMcpArgRows()
+  mcpArgMenuIndex.value = null
+  mcpArgSearch.value = ''
+}
+
+function restoreMcpArgs() {
+  const data = rawNodeData() as Record<string, any>
+  mcpArgMenuIndex.value = null
+  mcpArgSearch.value = ''
+  if (data?.type !== 'mcp') {
+    mcpArgRows.value = []
+    mcpToolOptions.value = []
+    return
+  }
+  const parameters = data.tool_parameters
+  mcpArgRows.value = parameters && typeof parameters === 'object' && !Array.isArray(parameters)
+    ? Object.entries(parameters).map(([name, raw]: [string, any]) => ({
+        name,
+        type: String(raw?.type ?? 'string'),
+        required: Boolean(raw?.required),
+        description: String(raw?.description ?? ''),
+        value_type: raw?.value_type === 'variable' ? 'variable' as const : 'constant' as const,
+        value: raw?.value ?? '',
+        value_selector: Array.isArray(raw?.value_selector) ? [...raw.value_selector] : [],
+        enum: Array.isArray(raw?.enum) ? raw.enum : undefined,
+      }))
+    : []
+  const serverId = String(data.server_id ?? '')
+  if (serverId) void loadMcpTools(serverId)
+  else mcpToolOptions.value = []
+}
+
 onMounted(async () => {
   await reload()
-  await Promise.all([loadModelOptions(), loadExpertOptions(), loadKBs()])
+  await Promise.all([loadModelOptions(), loadExpertOptions(), loadKBs(), loadMcpServers()])
 })
 </script>
 
@@ -2259,6 +2584,19 @@ onMounted(async () => {
 .template-editor textarea { width: 100%; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: inherit; font-size: 12px; }
 .selector-field { padding: 0 12px 6px; }
 .selector-value { width: 100%; margin-top: 6px; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-muted); color: var(--mc-text-secondary); font-family: monospace; font-size: 11px; }
+/* 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：MCP 节点入参编辑区样式；代码来源：AI生成 */
+.mcp-args-editor { padding: 0 12px 6px; }
+.mcp-hint { font-size: 11px; color: var(--mc-text-tertiary); padding: 2px 0; }
+.mcp-arg-row { margin-bottom: 8px; padding: 8px; border: 1px solid var(--mc-border-light); border-radius: 8px; }
+.mcp-arg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mcp-arg-name { font-size: 12px; font-weight: 600; color: var(--mc-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-arg-name em { color: var(--mc-danger); font-style: normal; }
+.mcp-arg-type { flex: none; font-size: 10px; color: var(--mc-text-tertiary); }
+.mcp-arg-desc { margin-top: 3px; font-size: 10px; color: var(--mc-text-tertiary); line-height: 1.4; max-height: 28px; overflow: hidden; }
+.mcp-arg-modes { display: flex; gap: 10px; margin: 6px 0 4px; font-size: 10px; color: var(--mc-text-secondary); }
+.mcp-arg-modes label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+.mcp-arg-modes input { accent-color: var(--mc-primary); }
+.mcp-arg-value { width: 100%; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: inherit; font-size: 12px; }
 .prompt-item select { width: 110px; }
 .dify-editor { display: flex; flex-direction: column; min-width: 0; }
 .editor-title-bar { text-align: center; padding: 10px 12px 8px; border-bottom: 1px solid var(--mc-border-light, var(--mc-border, #eee)); }

@@ -45,6 +45,7 @@ public class McpServerService {
     private final McpServerMapper mcpServerMapper;
     private final McpClientManager mcpClientManager;
     private final ApplicationEventPublisher eventPublisher;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     private static final Pattern NAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_\\-. ]{1,128}$");
 
@@ -413,7 +414,7 @@ public class McpServerService {
         copy.setHeadersJson(maskJsonValues(entity.getHeadersJson()));
         copy.setArgsJson(entity.getArgsJson()); // args are not sensitive
         copy.setEnvJson(maskJsonValues(entity.getEnvJson()));
-
+        copy.setToolsCacheJson(entity.getToolsCacheJson());
         return copy;
     }
 
@@ -548,7 +549,7 @@ public class McpServerService {
             // JSON utility serialize it, falling back to "{}" if it can't.
             try {
                 row.put("inputSchema", t.inputSchema() != null
-                        ? JSONUtil.parse(JSONUtil.toJsonStr(t.inputSchema()))
+                        ? objectMapper.writeValueAsString(t.inputSchema())
                         : "{}");
             } catch (Exception e) {
                 row.put("inputSchema", "{}");
