@@ -1,6 +1,7 @@
 package vip.mate.workflow.dify;
 
 // 修改人:祝奔；时间：2026-12-09T03:17:54.448Z；修改原因/内容：第8步验证 tool/knowledge-retrieval 导入显式报错且未注册节点；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T01:47:54.457Z；修改原因/内容：专家节点已在运行时注册，更新断言并补齐端口参数；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,11 +55,13 @@ class DifyDeferredNodesTest {
                 (providerId, modelId, messages, params) -> "ok",
                 (workspaceId, provider, model) -> Optional.empty(),
                 request -> new DifyHttpPort.Response(200, "{}", Map.of()),
-                (language, code, inputs, timeout) -> objectMapper.createObjectNode());
+                (language, code, inputs, timeout) -> objectMapper.createObjectNode(),
+                (agentId, prompt, conversationId, workspaceId) ->
+                        new DifyAgentPort.AgentReply("ok", "", Map.of()));
 
         assertFalse(registry.supports("tool"));
         assertFalse(registry.supports("knowledge-retrieval"));
-        assertFalse(registry.supports("agent"));
+        assertTrue(registry.supports("agent"));
         assertFalse(registry.supports("loop"));
     }
 

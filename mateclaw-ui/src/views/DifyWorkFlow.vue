@@ -45,6 +45,7 @@
   <!-- 修改人:祝奔；时间：2026-12-10T09:31:51.735Z；修改原因/内容：新增迭代输出变量配置，选择迭代内节点输出作为每次迭代结果；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-10T10:15:53.215Z；修改原因/内容：节点输出变量列表改用服务端真实输出键，避免引用不存在的 output；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-11T01:04:47.792Z；修改原因/内容：移除迭代节点属性面板中已不需要的输入变量与输出变量配置项；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：新增专家节点：已启用专家下拉、用户提示词插入变量与输出格式配置；代码来源：AI生成 -->
   <div class="mc-page-shell" @click="closeMenus">
     <div class="mc-page-frame">
       <div class="mc-page-inner dify-page">
@@ -350,6 +351,18 @@
                   </div>
                   <input class="selector-value" :value="selectorLabel(fieldValue(field))" disabled />
                 </div>
+                <label v-else-if="field.type === 'agent'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <select :value="String(fieldValue(field) ?? '')" @change="onAgentSelect($event)">
+                    <option value="" disabled>{{ t('difyWorkflow.fields.selectAgent') }}</option>
+                    <option
+                      v-for="opt in expertOptions"
+                      :key="opt.id"
+                      :value="String(opt.id)"
+                      :title="opt.description || opt.name"
+                    >{{ opt.name }}</option>
+                  </select>
+                </label>
                 <div v-else-if="field.type === 'textWithVars'" class="template-editor">
                   <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
                   <div class="prompt-insert">
@@ -674,6 +687,7 @@ import {
   type VariableOption,
 } from '@/composables/useDifyGraph'
 import {
+  agentApi,
   difyWorkflowApi,
   modelApi,
   type DifyCompileResult,
@@ -739,6 +753,7 @@ const debugRunning = ref(false)
 const debugInputs = ref<Record<string, any>>({})
 const debugMessages = ref<Array<{ role: 'user' | 'assistant'; content: string }>>([])
 const modelOptions = ref<Array<{ provider: string; modelName: string; label: string; value: string }>>([])
+const expertOptions = ref<Array<{ id: string | number; name: string; description?: string }>>([])
 const childNodeTarget = ref<{ iterationId: string; startNodeId: string } | null>(null)
 const childNodeModalOpen = ref(false)
 
@@ -769,7 +784,7 @@ provide(difyNodeAddChildKey, ({ iterationId, startNodeId }) => {
 const nodeTypes = { dify: markRaw(DifyNode) }
 const defaultEdgeOptions = { type: 'default' as const, style: { stroke: 'var(--mc-border)', strokeWidth: 2 } }
 //去掉'template-transform'节点
-const addableTypes = ['start', 'end', 'answer', 'llm', 'if-else', 'code', 'http-request', 'iteration']
+const addableTypes = ['start', 'end', 'answer', 'llm', 'agent', 'if-else', 'code', 'http-request', 'iteration']
 const addableChildTypes = addableTypes.filter((type) => type !== 'start' && type !== 'iteration')
 
 const selectedNode = computed<any | null>(
@@ -801,7 +816,7 @@ const startVariables = computed<Array<Record<string, any>>>(() => {
   return Array.isArray(raw?.variables) ? raw.variables : []
 })
 
-type NodeFieldType = 'text' | 'number' | 'boolean' | 'textarea' | 'select' | 'model' | 'json' | 'vars' | 'prompts' | 'textWithVars' | 'selector' | 'conditions'
+type NodeFieldType = 'text' | 'number' | 'boolean' | 'textarea' | 'select' | 'model' | 'agent' | 'json' | 'vars' | 'prompts' | 'textWithVars' | 'selector' | 'conditions'
 interface NodeField {
   key: string
   path: string
@@ -819,6 +834,11 @@ const NODE_FIELDS: Record<string, NodeField[]> = {
     { key: 'temperature', path: 'completion_params.temperature', type: 'number', min: 0, max: 1, step: 0.1 },
     { key: 'promptTemplate', path: 'prompt_template', type: 'prompts' },
     { key: 'structuredOutput', path: 'structured_output_enabled', type: 'boolean' },
+  ],
+  agent: [
+    { key: 'agentId', path: 'agent_id', type: 'agent' },
+    { key: 'prompt', path: 'prompt', type: 'textWithVars' },
+    { key: 'outputFormat', path: 'output_format', type: 'select', options: ['text', 'json'] },
   ],
   code: [
     { key: 'codeLanguage', path: 'code_language', type: 'select', options: ['python3', 'javascript', 'typescript'] },
@@ -858,8 +878,7 @@ const NODE_FIELDS: Record<string, NodeField[]> = {
     { key: 'toolParams', path: 'tool_parameters', type: 'json' },
   ],
   answer: [
-    { key: 'answer', path: 'answer', type: 'textWithVars' },
-    { key: 'inputVars', path: 'variables', type: 'vars' },
+    { key: 'answer', path: 'answer', type: 'textWithVars' }
   ],
   end: [{ key: 'outputs', path: 'outputs', type: 'vars' }],
 }
@@ -1878,6 +1897,16 @@ function modelSelectValue(): string {
   return JSON.stringify([String(model.provider ?? ''), String(model.name ?? '')])
 }
 
+function onAgentSelect(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  const expert = expertOptions.value.find((o) => String(o.id) === value)
+  if (!expert) return
+  const data = { ...rawNodeData() }
+  setByPath(data, 'agent_id', expert.id)
+  setByPath(data, 'agent_name', expert.name)
+  writeNodeData(data)
+}
+
 function onModelSelect(event: Event) {
   try {
     const [provider, name] = JSON.parse((event.target as HTMLSelectElement).value) as string[]
@@ -2046,9 +2075,20 @@ async function loadModelOptions() {
   }
 }
 
+async function loadExpertOptions() {
+  try {
+    const res: any = await agentApi.list({ enabled: true })
+    expertOptions.value = ((res.data ?? []) as Array<Record<string, any>>)
+      .map((a) => ({ id: a.id, name: String(a.name ?? a.id ?? ''), description: a.description ?? undefined }))
+      .filter((o) => o.id !== undefined && o.id !== null && o.name)
+  } catch {
+    expertOptions.value = []
+  }
+}
+
 onMounted(async () => {
   await reload()
-  await loadModelOptions()
+  await Promise.all([loadModelOptions(), loadExpertOptions()])
 })
 </script>
 

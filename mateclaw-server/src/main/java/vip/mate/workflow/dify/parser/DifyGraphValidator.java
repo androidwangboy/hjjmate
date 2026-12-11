@@ -3,6 +3,7 @@ package vip.mate.workflow.dify.parser;
 // 修改人:祝奔；时间：2026-12-09T02:06:19.635Z；修改原因/内容：第3步实现 Dify 图结构校验，输出诊断而非直接抛异常；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T09:11:09.856Z；修改原因/内容：编译阶段校验迭代节点的 iterator_selector 与 start_node_id；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T09:31:51.735Z；修改原因/内容：迭代节点缺少 output_selector 时给出编译警告；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T01:46:58.991Z；修改原因/内容：编译阶段校验专家节点的 agent_id 与提示词；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
 import vip.mate.workflow.dify.dto.DifyImportDiagnostic;
@@ -69,6 +70,22 @@ public final class DifyGraphValidator {
                             DifyImportDiagnostic.INVALID_SCHEMA,
                             id, type, "data.output_selector",
                             "iteration 未配置 output_selector，运行时将默认输出当前 item"));
+                }
+            }
+            if ("agent".equals(type)) {
+                if (node.path("data").path("agent_id").asLong(0) <= 0) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.ERROR,
+                            DifyImportDiagnostic.INVALID_SCHEMA,
+                            id, type, "data.agent_id",
+                            "agent 节点需要配置已启用的专家 agent_id"));
+                }
+                if (node.path("data").path("prompt").asText("").isBlank()) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.ERROR,
+                            DifyImportDiagnostic.INVALID_SCHEMA,
+                            id, type, "data.prompt",
+                            "agent 节点需要配置用户提示词"));
                 }
             }
         }

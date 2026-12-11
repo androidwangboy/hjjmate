@@ -13,6 +13,7 @@
 // 修改人:祝奔；时间：2026-12-10T09:00:20.232Z；修改原因/内容：删除迭代节点时清理后代及其内部连线，保存草稿时过滤悬空边；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T09:31:51.735Z；修改原因/内容：迭代节点默认数据增加 output_selector 字段；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T10:15:53.215Z；修改原因/内容：按服务端实际写入的变量键生成节点输出列表，修正 answer 等节点变量引用；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：新增 agent 专家节点默认数据，并让其输出变量列表与服务端实际写入键一致；代码来源：AI生成
 
 import { computed, type InjectionKey, type Ref } from 'vue'
 import { Position, type Connection, type Edge, type Node } from '@vue-flow/core'
@@ -258,6 +259,7 @@ const DEFAULT_DATA: Record<string, Record<string, unknown>> = {
   start: { type: 'start', title: 'Start', variables: [] },
   end: { type: 'end', title: 'End', outputs: [] },
   llm: { type: 'llm', title: 'LLM', model: { provider: 'openai', name: 'gpt-4' }, prompt_template: [] },
+  agent: { type: 'agent', title: 'Expert', agent_id: '', agent_name: '', prompt: '', output_format: 'text' },
   'if-else': { type: 'if-else', title: 'IF/ELSE', cases: [] },
   code: { type: 'code', title: 'Code', code_language: 'python3', code: 'def main():\n    return {}', outputs: {}, variables: [] },
   'http-request': { type: 'http-request', title: 'HTTP', method: 'GET', url: '', headers: '{}', params: '{}' },
@@ -466,6 +468,10 @@ export function nodeOutputKeys(node: DifyRawNode): string[] {
   switch (type) {
     case 'answer': addAll(['answer', 'files']); break
     case 'llm': addAll(['text']); break
+    case 'agent':
+      addAll(['text', 'answer', 'thinking'])
+      if (data.output_format === 'json') fields.add('json')
+      break
     case 'if-else': addAll(['result', 'selected_case_id']); break
     case 'http-request': addAll(['status_code', 'body', 'headers', 'json']); break
     case 'iteration': addAll(['item', 'index', 'output']); break

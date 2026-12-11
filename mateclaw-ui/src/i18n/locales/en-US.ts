@@ -5050,6 +5050,11 @@ export default {
       modelName: 'Model name',
       temperature: 'Temperature',
       promptTemplate: 'Prompt',
+      // 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：新增专家节点属性文案；代码来源：AI生成
+      agentId: 'Expert',
+      prompt: 'User prompt',
+      outputFormat: 'Output format',
+      selectAgent: 'Select an enabled expert',
       structuredOutput: 'Structured output',
       codeLanguage: 'Code language',
       code: 'Code',
@@ -5139,7 +5144,8 @@ export default {
       'question-classifier': 'Classifier', 'parameter-extractor': 'Extractor',
       'variable-aggregator': 'Aggregator', assigner: 'Assigner', 'variable-assigner': 'Assigner (legacy)',
       'list-operator': 'List Operator', iteration: 'Iteration', 'iteration-start': 'Iteration Start',
-      tool: 'Tool', 'knowledge-retrieval': 'Knowledge Retrieval', 'doc-extractor': 'Doc Extractor', agent: 'Agent',
+      // 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：专家节点类型文案改为 Expert；代码来源：AI生成
+      tool: 'Tool', 'knowledge-retrieval': 'Knowledge Retrieval', 'doc-extractor': 'Doc Extractor', agent: 'Expert',
     },
   },
 } as const

@@ -3,8 +3,10 @@ package vip.mate.workflow.dify.runtime.nodes;
 // 修改人:祝奔；时间：2026-12-09T02:45:24.817Z；修改原因/内容：第6步提供首版全部通用节点的默认注册表；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T03:01:39.734Z；修改原因/内容：第7步注册 LLM/HTTP/Code 能力节点；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T03:27:01.743Z；修改原因/内容：第9步注册 iteration/iteration-start 节点；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T01:46:58.991Z；修改原因/内容：注册 agent 专家节点并注入专家调用端口；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
+import vip.mate.workflow.dify.runtime.DifyAgentPort;
 import vip.mate.workflow.dify.runtime.DifyCodeExecutorPort;
 import vip.mate.workflow.dify.runtime.DifyGraphConfig;
 import vip.mate.workflow.dify.runtime.DifyHttpPort;
@@ -34,13 +36,15 @@ public final class DifyNodeRegistries {
 
     /** 全量注册表：纯通用节点 + 第 7 步通用能力节点。 */
     public static DifyNodeRegistry full(DifyLlmPort llmPort, DifyModelMappingPort mappingPort,
-                                        DifyHttpPort httpPort, DifyCodeExecutorPort codeExecutorPort) {
+                                        DifyHttpPort httpPort, DifyCodeExecutorPort codeExecutorPort,
+                                        DifyAgentPort agentPort) {
         DifyNodeRegistry registry = defaults();
         registry.register(new LlmNode(llmPort, mappingPort));
         registry.register(new QuestionClassifierNode(llmPort, mappingPort));
         registry.register(new ParameterExtractorNode(llmPort, mappingPort));
         registry.register(new HttpRequestNode(httpPort));
         registry.register(new CodeNode(codeExecutorPort));
+        registry.register(new AgentNode(agentPort));
         return registry;
     }
 

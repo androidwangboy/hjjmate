@@ -1,6 +1,7 @@
 package vip.mate.workflow.dify;
 
 // 修改人:祝奔；时间：2026-12-09T05:50:29.348Z；修改原因/内容：第12步用 Dify 原始夹具做端到端回归，覆盖 passthrough 与真实 iteration fixture；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T01:47:54.457Z；修改原因/内容：注册表增加专家节点端口参数并提供测试桩；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -70,7 +71,9 @@ class DifyFixtureRegressionTest {
                         (providerId, modelId, messages, params) -> "ok",
                         (workspaceId, provider, model) -> Optional.empty(),
                         request -> new DifyHttpPort.Response(200, "{}", Map.of()),
-                        new DefaultDifyCodeExecutorPort(new SkillScriptExecutionService(), objectMapper)),
+                        new DefaultDifyCodeExecutorPort(new SkillScriptExecutionService(), objectMapper),
+                        (agentId, prompt, conversationId, workspaceId) ->
+                                new DifyAgentPort.AgentReply("ok", "", Map.of())),
                 graph, config);
         return new DifyGraphEngine(graph, registry, pool, objectMapper, config, 1L, null, 1L).run();
     }

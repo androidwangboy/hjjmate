@@ -5,6 +5,7 @@
   <!-- 修改人:祝奔；时间：2026-12-09T09:02:17.483Z；修改原因/内容：为左右连接点补充 source/target id，使连线与节点纽带正确连接；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-10T07:37:17.236Z；修改原因/内容：节点右下角增加拖拽缩放手柄，尺寸随画布节点 style 变化；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-10T08:05:28.300Z；修改原因/内容：iteration-start 节点上方增加加号按钮，用于选择并添加迭代子节点；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：专家节点摘要显示已选专家名并补充图标配色；代码来源：AI生成 -->
   <div ref="rootEl" class="dify-node" :class="[`dify-${data.nodeType}`, { 'is-selected': selected }]">
     <!-- 迭代容器：只画外框和标题，子节点由 Vue Flow 按 parentNode 定位在容器内部 -->
     <template v-if="data.nodeType === 'iteration'">
@@ -202,6 +203,8 @@ const summary = computed(() => {
       return t('difyWorkflow.nodeTypes.end')
     case 'answer':
       return t('difyWorkflow.nodeTypes.answer')
+    case 'agent':
+      return String(raw.agent_name ?? t('difyWorkflow.nodeTypes.agent'))
     default:
       return data.value.nodeId
   }
@@ -238,6 +241,7 @@ const summary = computed(() => {
 .dify-if-else .dify-node-icon, .dify-iteration .dify-node-icon, .dify-iteration-start .dify-node-icon { background: #06b6d4; font-size: 8px; }
 .dify-end .dify-node-icon, .dify-answer .dify-node-icon { background: #f59e0b; }
 .dify-http-request .dify-node-icon { background: #8b5cf6; font-size: 8px; }
+.dify-agent .dify-node-icon { background: #0ea5e9; font-size: 8px; }
 .dify-node-heading { min-width: 0; flex: 1; }
 .dify-node-title { font-size: 13px; font-weight: 700; color: var(--mc-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dify-node-type { font-size: 10px; color: var(--mc-text-tertiary); text-transform: uppercase; letter-spacing: .04em; }

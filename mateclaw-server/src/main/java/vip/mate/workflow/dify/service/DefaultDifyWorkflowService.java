@@ -5,6 +5,7 @@ package vip.mate.workflow.dify.service;
 // 修改人:祝奔；时间：2026-12-09T04:30:10.344Z；修改原因/内容：第11步接入运行持久化、中止、重跑与会话变量写回；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T04:36:25.811Z；修改原因/内容：首次运行草稿时自动创建修订快照以满足 revision_id 非空约束；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：实现创建、复制、软删除、覆盖导入、元数据更新并记录最后修改人；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T01:46:58.991Z；修改原因/内容：注入专家调用端口，供 Dify 工作流注册 agent 节点；代码来源：AI生成
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -57,6 +58,7 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     private final DifyHttpPort httpPort;
     private final DifyCodeExecutorPort codeExecutorPort;
     private final DifyModelMappingPort modelMappingPort;
+    private final DifyAgentPort agentPort;
 
     @Override
     public List<DifyWorkflowEntity> listByWorkspace(long workspaceId) {
@@ -450,7 +452,7 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             JsonNode graph = root.path("workflow").path("graph");
             DifyGraphConfig config = DifyGraphConfig.defaults();
             DifyNodeRegistry registry = DifyNodeRegistries.withIteration(
-                    DifyNodeRegistries.full(llmPort, modelMappingPort, httpPort, codeExecutorPort),
+                    DifyNodeRegistries.full(llmPort, modelMappingPort, httpPort, codeExecutorPort, agentPort),
                     graph, config);
 
             Map<String, Object> systemInputs = new LinkedHashMap<>();

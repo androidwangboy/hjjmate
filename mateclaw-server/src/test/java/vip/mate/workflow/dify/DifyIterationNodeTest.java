@@ -6,6 +6,7 @@ package vip.mate.workflow.dify;
 // 修改人:祝奔；时间：2026-12-10T09:31:51.735Z；修改原因/内容：覆盖 output_selector 缺失时回退到 item 的行为；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T10:15:53.215Z；修改原因/内容：覆盖 answer 节点 output selector 别名解析；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-10T10:33:18.221Z；修改原因/内容：覆盖界面生成 answer-2 节点且 selector 名与运行时键不一致时迭代输出回退；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-11T01:47:54.457Z；修改原因/内容：注册表增加专家节点端口参数并提供测试桩；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -116,7 +117,9 @@ class DifyIterationNodeTest {
                 (providerId, modelId, messages, params) -> "ok",
                 (DifyModelMappingPort) (workspaceId, provider, model) -> Optional.empty(),
                 request -> new DifyHttpPort.Response(200, "{}", Map.of()),
-                (language, code, inputs, timeout) -> objectMapper.createObjectNode());
+                (language, code, inputs, timeout) -> objectMapper.createObjectNode(),
+                (agentId, prompt, conversationId, workspaceId) ->
+                        new DifyAgentPort.AgentReply("ok", "", Map.of()));
         if (addFailingNode) {
             registry.register(new DifyNode() {
                 @Override public String type() { return "failing-node"; }
