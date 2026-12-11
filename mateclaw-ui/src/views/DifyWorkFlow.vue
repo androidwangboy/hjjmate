@@ -44,6 +44,7 @@
   <!-- 修改人:祝奔；时间：2026-12-10T09:11:09.856Z；修改原因/内容：迭代输入改为上级数组变量选择器，避免 iterator_selector 为空导致运行失败；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-10T09:31:51.735Z；修改原因/内容：新增迭代输出变量配置，选择迭代内节点输出作为每次迭代结果；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-10T10:15:53.215Z；修改原因/内容：节点输出变量列表改用服务端真实输出键，避免引用不存在的 output；代码来源：AI生成 -->
+  <!-- 修改人:祝奔；时间：2026-12-11T01:04:47.792Z；修改原因/内容：移除迭代节点属性面板中已不需要的输入变量与输出变量配置项；代码来源：AI生成 -->
   <div class="mc-page-shell" @click="closeMenus">
     <div class="mc-page-frame">
       <div class="mc-page-inner dify-page">
@@ -767,7 +768,8 @@ provide(difyNodeAddChildKey, ({ iterationId, startNodeId }) => {
 
 const nodeTypes = { dify: markRaw(DifyNode) }
 const defaultEdgeOptions = { type: 'default' as const, style: { stroke: 'var(--mc-border)', strokeWidth: 2 } }
-const addableTypes = ['start', 'end', 'answer', 'llm', 'if-else', 'code', 'http-request', 'template-transform', 'iteration']
+//去掉'template-transform'节点
+const addableTypes = ['start', 'end', 'answer', 'llm', 'if-else', 'code', 'http-request', 'iteration']
 const addableChildTypes = addableTypes.filter((type) => type !== 'start' && type !== 'iteration')
 
 const selectedNode = computed<any | null>(
@@ -850,8 +852,6 @@ const NODE_FIELDS: Record<string, NodeField[]> = {
     { key: 'parallelNums', path: 'parallel_nums', type: 'number' },
     { key: 'errorMethod', path: 'error_handle_mode', type: 'select', options: ['continue-on-error', 'abort'] },
     { key: 'flattenOutput', path: 'flatten_output', type: 'boolean' },
-    { key: 'inputVars', path: 'variables', type: 'vars' },
-    { key: 'outputVars', path: 'outputs', type: 'vars' },
   ],
   tool: [
     { key: 'toolName', path: 'tool_name', type: 'text' },
