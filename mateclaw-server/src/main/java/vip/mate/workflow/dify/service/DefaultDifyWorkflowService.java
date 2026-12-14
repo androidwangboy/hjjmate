@@ -7,6 +7,7 @@ package vip.mate.workflow.dify.service;
 // 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：实现创建、复制、软删除、覆盖导入、元数据更新并记录最后修改人；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-11T01:46:58.991Z；修改原因/内容：注入专家调用端口，供 Dify 工作流注册 agent 节点；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：注入 MCP 调用端口，供 Dify 工作流注册 mcp 节点；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：实现草稿与发布版本隔离：发布生成不可变修订，正式运行取发布快照、调试运行取草稿；代码来源：AI生成
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,6 +19,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
+import vip.mate.workflow.dify.api.dto.DifyPublishResult;
+import vip.mate.workflow.dify.api.dto.DifyPublishedWorkflow;
 import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
@@ -95,6 +98,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         entity.setDescription(trimToNull(payload.getDescription()));
         entity.setMode(normalizeMode(payload.getMode()));
         entity.setDraftJson("{}");
+        entity.setStatus("DRAFT");
+        entity.setDirty(1);
         entity.setDeleted(0);
         entity.setUpdatedBy(currentUsername());
         workflowMapper.insert(entity);
@@ -118,6 +123,11 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         copy.setMode(source.getMode());
         copy.setDraftJson(source.getDraftJson());
         copy.setImportedDslVersion(source.getImportedDslVersion());
+        // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：副本只继承草稿，不继承发布指针与发布状态；代码来源：AI生成
+        copy.setStatus("DRAFT");
+        copy.setDirty(1);
+        copy.setLatestRevisionId(null);
+        copy.setPublishTime(null);
         copy.setDeleted(0);
         copy.setUpdatedBy(currentUsername());
         workflowMapper.insert(copy);
@@ -151,6 +161,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         entity.setDraftJson(graph.toString());
         entity.setMode(imported.mode());
         entity.setImportedDslVersion(imported.importedVersion());
+        // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：覆盖导入只更新草稿并标记未发布，不影响已发布快照；代码来源：AI生成
+        entity.setDirty(1);
         entity.setUpdatedBy(currentUsername());
         workflowMapper.updateById(entity);
         return entity;
@@ -196,6 +208,9 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         entity.setMode(imported.mode());
         entity.setDraftJson(graph.toString());
         entity.setImportedDslVersion(imported.importedVersion());
+        // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：导入的工作流初始为草稿且未发布；代码来源：AI生成
+        entity.setStatus("DRAFT");
+        entity.setDirty(1);
         entity.setDeleted(0);
         entity.setUpdatedBy(currentUsername());
         workflowMapper.insert(entity);
@@ -240,6 +255,77 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         }
     }
 
+    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：实现发布：行锁串行化、编译校验、生成不可变修订并前移发布指针，草稿保留；代码来源：AI生成
+    @Override
+    @Transactional
+    public DifyPublishResult publish(long workspaceId, long id, String note) {
+        DifyWorkflowEntity workflow = workflowMapper.selectByIdForUpdate(id);
+        if (workflow == null || workflow.getWorkspaceId() == null
+                || workflow.getWorkspaceId() != workspaceId
+                || (workflow.getDeleted() != null && workflow.getDeleted() != 0)) {
+            throw new IllegalArgumentException("Dify 工作流不存在: " + id);
+        }
+        String draft = workflow.getDraftJson();
+        if (draft == null || draft.isBlank() || "{}".equals(draft.trim())) {
+            throw new IllegalStateException("Dify 工作流没有可发布的草稿: " + id);
+        }
+        DifyImportResult compiled = compileDraft(workspaceId, id);
+        if (!compiled.ok()) {
+            DifyImportDiagnostic first = compiled.errors().get(0);
+            throw new IllegalStateException("草稿编译未通过，无法发布: " + first);
+        }
+
+        int nextRevision = nextRevisionNumber(id);
+        DifyWorkflowRevisionEntity revision = new DifyWorkflowRevisionEntity();
+        revision.setWorkflowId(id);
+        revision.setRevision(nextRevision);
+        // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：发布快照剔除草稿中的临时诊断字段，只保留归一化图；代码来源：AI生成
+        revision.setGraphJson(stripImportDiagnostics(draft));
+        revision.setDslVersion(DifyDslImporter.TARGET_DSL_VERSION);
+        revision.setImportedDslVersion(workflow.getImportedDslVersion());
+        revision.setPublishedBy(currentUserId());
+        revision.setPublishedNote(note == null || note.isBlank() ? null : note.trim());
+        revisionMapper.insert(revision);
+
+        LocalDateTime publishTime = LocalDateTime.now();
+        workflow.setLatestRevisionId(revision.getId());
+        workflow.setStatus("PUBLISHED");
+        workflow.setDirty(0);
+        workflow.setPublishTime(publishTime);
+        workflow.setUpdatedBy(currentUsername());
+        workflowMapper.updateById(workflow);
+        return new DifyPublishResult(id, nextRevision, publishTime, revision.getPublishedBy());
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：提供线上版本只读查询，从未发布时返回 null；代码来源：AI生成
+    @Override
+    public DifyPublishedWorkflow getPublished(long workspaceId, long id) {
+        DifyWorkflowEntity workflow = getById(workspaceId, id);
+        if (workflow == null || workflow.getLatestRevisionId() == null) return null;
+        DifyWorkflowRevisionEntity revision = revisionMapper.selectById(workflow.getLatestRevisionId());
+        if (revision == null || revision.getWorkflowId() == null || revision.getWorkflowId() != id) return null;
+        return new DifyPublishedWorkflow(revision.getRevision(), revision.getGraphJson(),
+                revision.getPublishedBy(), workflow.getPublishTime());
+    }
+
+    private int nextRevisionNumber(long workflowId) {
+        DifyWorkflowRevisionEntity max = revisionMapper.selectOne(new LambdaQueryWrapper<DifyWorkflowRevisionEntity>()
+                .eq(DifyWorkflowRevisionEntity::getWorkflowId, workflowId)
+                .orderByDesc(DifyWorkflowRevisionEntity::getRevision)
+                .last("LIMIT 1"));
+        return max == null ? 1 : max.getRevision() + 1;
+    }
+
+    private String stripImportDiagnostics(String graphJson) {
+        try {
+            JsonNode root = objectMapper.readTree(graphJson);
+            if (root instanceof ObjectNode object) object.remove("_importDiagnostics");
+            return root.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("发布图 JSON 解析失败", e);
+        }
+    }
+
     @Override
     public String exportWorkflow(long workspaceId, long id) {
         DifyWorkflowEntity entity = getById(workspaceId, id);
@@ -258,6 +344,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         }
         entity.setDraftJson(request.getGraphJson());
         entity.setImportedDslVersion(request.getImportedDslVersion());
+        // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：保存草稿标记为未发布修改，已发布快照保持不变；代码来源：AI生成
+        entity.setDirty(1);
         entity.setUpdatedBy(currentUsername());
         workflowMapper.updateById(entity);
         return entity;
@@ -295,30 +383,48 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
                 .orderByAsc(DifyModelMappingEntity::getDifyProvider, DifyModelMappingEntity::getDifyModel));
     }
 
+    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：正式运行只取发布快照；调试运行取草稿，两者不再共用运行路径；代码来源：AI生成
     @Override
     @Transactional
     public DifyRunExecutionResponse startRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request) {
+        return doStartRun(workspaceId, workflowId, request, false);
+    }
+
+    @Override
+    @Transactional
+    public DifyRunExecutionResponse startDebugRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request) {
+        return doStartRun(workspaceId, workflowId, request, true);
+    }
+
+    private DifyRunExecutionResponse doStartRun(long workspaceId, long workflowId,
+                                                DifyWorkflowRunRequest request, boolean debug) {
         DifyWorkflowEntity workflow = getById(workspaceId, workflowId);
         if (workflow == null) {
             throw new IllegalArgumentException("Dify 工作流不存在: " + workflowId);
         }
-        Long revisionId = workflow.getLatestRevisionId();
-        if (revisionId == null) {
-            DifyWorkflowRevisionEntity revision = new DifyWorkflowRevisionEntity();
-            revision.setWorkflowId(workflowId);
-            revision.setRevision(1);
-            revision.setGraphJson(workflow.getDraftJson());
-            revision.setDslVersion(DifyDslImporter.TARGET_DSL_VERSION);
-            revision.setImportedDslVersion(workflow.getImportedDslVersion());
-            revisionMapper.insert(revision);
-            revisionId = revision.getId();
-            workflow.setLatestRevisionId(revisionId);
-            workflowMapper.updateById(workflow);
+        Long revisionId = null;
+        String graphJson;
+        if (debug) {
+            graphJson = workflow.getDraftJson();
+        } else {
+            revisionId = workflow.getLatestRevisionId();
+            if (revisionId == null) {
+                throw new IllegalStateException("Dify 工作流尚未发布，无法正式运行: " + workflowId);
+            }
+            DifyWorkflowRevisionEntity revision = revisionMapper.selectById(revisionId);
+            if (revision == null || revision.getWorkflowId() == null || revision.getWorkflowId() != workflowId) {
+                throw new IllegalStateException("Dify 工作流发布版本不存在: " + revisionId);
+            }
+            graphJson = revision.getGraphJson();
+        }
+        if (graphJson == null || graphJson.isBlank()) {
+            throw new IllegalStateException("Dify 工作流没有可运行的图: " + workflowId);
         }
 
         DifyWorkflowRunEntity run = new DifyWorkflowRunEntity();
         run.setWorkflowId(workflowId);
         run.setRevisionId(revisionId);
+        run.setRunType(debug ? "DEBUG" : "PUBLISHED");
         run.setWorkspaceId(workspaceId);
         run.setConversationId(request.getConversationId());
         run.setState("RUNNING");
@@ -327,8 +433,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         run.setDeleted(0);
         runMapper.insert(run);
 
-        DifyRunContext context = new DifyRunContext(
-                workflow.getDraftJson(), request.getInputsJson(), null);
+        // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：运行图固化进 PayloadStore，后续发布或改草稿不影响已开始的运行；代码来源：AI生成
+        DifyRunContext context = new DifyRunContext(graphJson, request.getInputsJson(), null);
         run.setInputRef(payloadStore.storeJson(workspaceId, context));
         runMapper.updateById(run);
         return execute(run, context, null);
@@ -425,6 +531,16 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         if (principal == null || "anonymousUser".equals(principal)) return "system";
         String name = auth.getName();
         return name == null || name.isBlank() ? "system" : name;
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：从认证 details 读取用户 ID 写入发布修订；代码来源：AI生成
+    /** 发布人 ID；JwtAuthFilter/PAT 认证把用户 ID 放在 Authentication.details。 */
+    private Long currentUserId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) return null;
+        Object details = auth.getDetails();
+        if (details instanceof Number number) return number.longValue();
+        return null;
     }
 
     private DifyWorkflowRunEntity requireRun(long workspaceId, long runId) {

@@ -6,6 +6,8 @@ package vip.mate.workflow.dify.service;
 // 修改人:祝奔；时间：2026-12-09T04:29:28.588Z；修改原因/内容：第11步增加运行、中止、失败点重跑与运行查询；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：增加创建、复制、删除、覆盖导入与元数据更新方法；代码来源：AI生成
 
+import vip.mate.workflow.dify.api.dto.DifyPublishResult;
+import vip.mate.workflow.dify.api.dto.DifyPublishedWorkflow;
 import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
@@ -51,6 +53,13 @@ public interface DifyWorkflowService {
     /** 重新校验草稿并返回诊断列表。 */
     DifyImportResult compileDraft(long workspaceId, long id);
 
+    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：增加发布、查询已发布快照与调试运行接口，隔离草稿与发布版本；代码来源：AI生成
+    /** 编译草稿并固化为不可变发布修订；草稿保留，发布后仍可继续编辑。 */
+    DifyPublishResult publish(long workspaceId, long id, String note);
+
+    /** 查询当前生效的发布快照；从未发布时返回 null。 */
+    DifyPublishedWorkflow getPublished(long workspaceId, long id);
+
     /** 按归一化图导出 DSL 0.6.0。 */
     String exportWorkflow(long workspaceId, long id);
 
@@ -58,8 +67,11 @@ public interface DifyWorkflowService {
 
     List<DifyModelMappingEntity> listModelMappings(long workspaceId);
 
-    /** 执行一次运行并落库轨迹、输出与会话变量。 */
+    /** 正式运行：只执行最新发布快照，从未发布时拒绝。 */
     DifyRunExecutionResponse startRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request);
+
+    /** 调试运行：执行当前草稿，与已发布版本隔离。 */
+    DifyRunExecutionResponse startDebugRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request);
 
     /** 中止运行（首版仅标记状态，不打断已开始的同步执行）。 */
     DifyRunExecutionResponse abortRun(long workspaceId, long runId);

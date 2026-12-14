@@ -36,6 +36,17 @@ public class DifyWorkflowEntity {
     /** 导入时的原始 DSL 版本，如 0.3.1。 */
     private String importedDslVersion;
 
+    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：增加草稿/已发布状态、未发布修改标记与发布时间，支撑发布隔离与列表展示；代码来源：AI生成
+    /** DRAFT / PUBLISHED。 */
+    private String status;
+
+    /** 草稿相对当前发布快照是否存在未发布修改：1 有，0 无。 */
+    private Integer dirty;
+
+    /** 最近一次发布时间。 */
+    private LocalDateTime publishTime;
+
+    /** 当前生效的发布修订 ID；null 表示从未发布。 */
     private Long latestRevisionId;
 
     private Long createdBy;

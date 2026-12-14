@@ -38,6 +38,10 @@ public class DifyWorkflowRevisionEntity {
 
     private Long publishedBy;
 
+    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：发布修订增加发布说明字段；代码来源：AI生成
+    /** 发布时填写的说明，可为空。 */
+    private String publishedNote;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 }

@@ -92,7 +92,14 @@
             >
               <div class="card-top">
                 <div class="card-icon" :style="cardIconStyle(wf)">{{ cardInitial(wf) }}</div>
-                <span class="card-mode">{{ modeLabel(wf.mode) }}</span>
+                <div class="card-top-meta">
+                  <!-- 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：卡片展示发布/未发布修改状态；代码来源：AI生成 -->
+                  <span v-if="wf.latestRevisionId" class="card-status" :class="{ 'card-status--dirty': Boolean(wf.dirty) }">
+                    {{ Boolean(wf.dirty) ? t('difyWorkflow.dirtyBadge') : t('difyWorkflow.publishedBadge') }}
+                  </span>
+                  <span v-else class="card-status card-status--draft">{{ t('difyWorkflow.draftBadge') }}</span>
+                  <span class="card-mode">{{ modeLabel(wf.mode) }}</span>
+                </div>
               </div>
               <div class="card-body">
                 <h3 class="card-name">{{ wf.name || t('difyWorkflow.unnamed') }}</h3>
@@ -139,6 +146,12 @@
             <div class="editor-title-bar">
               <div class="editor-title-name">{{ selected.name || t('difyWorkflow.unnamed') }}</div>
               <div v-if="selected.description" class="editor-title-desc">{{ selected.description }}</div>
+              <!-- 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：编辑器标题区展示当前草稿与发布版本的状态；代码来源：AI生成 -->
+              <div class="editor-status-row">
+                <span class="publish-badge" :class="{ 'publish-badge--dirty': isDirty, 'publish-badge--draft': !selected.latestRevisionId }">
+                  {{ publishBadgeText }}
+                </span>
+              </div>
             </div>
             <header class="editor-header">
               <div class="editor-actions">
@@ -154,7 +167,9 @@
                 <button class="btn-ghost" :disabled="busy" @click="saveDraft">{{ t('difyWorkflow.save') }}</button>
                 <button class="btn-ghost" :disabled="busy" @click="compile">{{ t('difyWorkflow.compile') }}</button>
                 <button class="btn-ghost" :disabled="busy" @click="openDebug">{{ t('difyWorkflow.debug') }}</button>
-                <button class="btn-primary" :disabled="busy" @click="exportDsl">{{ t('difyWorkflow.export') }}</button>
+                <!-- 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：新增发布按钮，将编译通过的草稿固化为线上版本；代码来源：AI生成 -->
+                <button class="btn-primary" :disabled="busy || !selected?.draftJson" @click="openPublish">{{ t('difyWorkflow.publish') }}</button>
+                <button class="btn-ghost" :disabled="busy" @click="exportDsl">{{ t('difyWorkflow.export') }}</button>
               </div>
             </header>
 
@@ -662,6 +677,22 @@
       </div>
     </div>
 
+    <!-- 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：发布确认弹框，支持填写可选发布说明；代码来源：AI生成 -->
+    <div v-if="publishOpen" class="modal-backdrop" @click.self="publishOpen = false">
+      <div class="modal">
+        <div class="modal-title">{{ t('difyWorkflow.publishTitle') }}</div>
+        <div class="publish-hint">{{ t('difyWorkflow.publishConfirm') }}</div>
+        <label class="field">
+          <span>{{ t('difyWorkflow.publishNotePlaceholder') }}</span>
+          <textarea v-model="publishNote" rows="3" :placeholder="t('difyWorkflow.publishNotePlaceholder')" />
+        </label>
+        <div class="modal-actions">
+          <button class="btn-ghost" @click="publishOpen = false">{{ t('difyWorkflow.cancel') }}</button>
+          <button class="btn-primary" :disabled="busy" @click="confirmPublish">{{ t('difyWorkflow.publishConfirmText') }}</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="childNodeModalOpen" class="modal-backdrop" @click.self="childNodeModalOpen = false">
       <div class="modal">
         <div class="modal-title">{{ t('difyWorkflow.selectChildNode') }}</div>
@@ -813,6 +844,7 @@ import {
   type McpToolDescriptor,
   type DifyCompileResult,
   type DifyImportDiagnostic,
+  type DifyPublishedWorkflow,
   type DifyRunExecutionResponse,
   type DifyWorkflowSummary,
 } from '@/api'
@@ -869,6 +901,10 @@ const pickSearch = ref('')
 const conditionMenu = ref<{ kind: 'left' | 'value'; caseIndex: number; condIndex: number } | null>(null)
 const conditionSearch = ref('')
 const variableTargetNodeId = ref<string | null>(null)
+// 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：增加发布弹框状态与已发布快照缓存；代码来源：AI生成
+const publishOpen = ref(false)
+const publishNote = ref('')
+const publishedInfo = ref<DifyPublishedWorkflow | null>(null)
 const debugOpen = ref(false)
 const debugRunning = ref(false)
 const debugInputs = ref<Record<string, any>>({})
@@ -930,6 +966,16 @@ const addableChildTypes = addableTypes.filter((type) => type !== 'start' && type
 
 const selectedNode = computed<any | null>(
   () => nodes.value.find((n) => n.id === selectedNodeId.value) ?? null)
+
+// 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：根据发布标记计算编辑器状态徽标文案；代码来源：AI生成
+const isDirty = computed(() => Boolean(selected.value?.dirty))
+const publishBadgeText = computed(() => {
+  if (!selected.value?.latestRevisionId) return t('difyWorkflow.draftBadge')
+  if (isDirty.value) return t('difyWorkflow.dirtyBadge')
+  return publishedInfo.value
+    ? `${t('difyWorkflow.publishedBadge')} v${publishedInfo.value.revision}`
+    : t('difyWorkflow.publishedBadge')
+})
 
 interface VariableGroup {
   key: string
@@ -1523,6 +1569,16 @@ async function reload() {
   }
 }
 
+// 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：进入编辑器时异步读取线上版本，用于版本徽标展示；代码来源：AI生成
+async function loadPublished(id: number) {
+  try {
+    const res = await difyWorkflowApi.getPublished(id)
+    publishedInfo.value = (res.data as DifyPublishedWorkflow | null) ?? null
+  } catch {
+    publishedInfo.value = null
+  }
+}
+
 async function select(id: number) {
   selectedId.value = id
   try {
@@ -1531,11 +1587,13 @@ async function select(id: number) {
     selected.value = wf
     draftJson.value = wf?.draftJson ?? ''
     diagnostics.value = []
+    publishedInfo.value = null
     selectedNodeId.value = null
     openMenuId.value = null
     canvasMenu.value = null
     selectorMenuIndex.value = null
     view.value = 'editor'
+    void loadPublished(id)
   } catch {
     notify(t('difyWorkflow.errors.loadFailed'))
   }
@@ -1555,6 +1613,7 @@ function backToList() {
   selected.value = null
   draftJson.value = ''
   diagnostics.value = []
+  publishedInfo.value = null
   selectedNodeId.value = null
   openMenuId.value = null
   canvasMenu.value = null
@@ -1807,6 +1866,8 @@ async function persistDraft() {
   const graphJson = graphToJson(nodes.value, edges.value, draftJson.value)
   await difyWorkflowApi.saveDraft(selected.value.id, graphJson, selected.value.importedDslVersion ?? undefined)
   draftJson.value = graphJson
+  // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：本地同步未发布标记，保存后立即刷新状态徽标；代码来源：AI生成
+  selected.value.dirty = 1
 }
 
 async function saveDraft() {
@@ -1832,6 +1893,32 @@ async function compile() {
     if (!diagnostics.value.length) notify(t('difyWorkflow.compileOk'))
   } catch {
     notify(t('difyWorkflow.errors.compileFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+// 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：发布前先保存画布草稿，服务端编译校验通过后生成新的发布修订；代码来源：AI生成
+function openPublish() {
+  if (!selected.value || busy.value) return
+  publishNote.value = ''
+  publishOpen.value = true
+}
+
+async function confirmPublish() {
+  if (!selected.value || busy.value) return
+  const id = selected.value.id
+  busy.value = true
+  try {
+    await persistDraft()
+    await difyWorkflowApi.publish(id, publishNote.value.trim() || undefined)
+    publishOpen.value = false
+    publishNote.value = ''
+    await reload()
+    await select(id)
+    notify(t('difyWorkflow.publishSuccess'))
+  } catch {
+    notify(t('difyWorkflow.errors.publishFailed'))
   } finally {
     busy.value = false
   }
@@ -1884,7 +1971,8 @@ async function sendDebug() {
   debugMessages.value.push({ role: 'user', content: formatDebugContent(inputs) })
   debugRunning.value = true
   try {
-    const res = await difyWorkflowApi.run(selected.value.id, { inputsJson: JSON.stringify(inputs) })
+    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：调试发送走草稿运行端点，与正式发布版本隔离；代码来源：AI生成
+    const res = await difyWorkflowApi.debugRun(selected.value.id, { inputsJson: JSON.stringify(inputs) })
     const result = res.data as unknown as DifyRunExecutionResponse
     const content = result?.state === 'FAILED'
       ? `${t('difyWorkflow.debugFailed')}: ${result.errorMessage ?? ''}`
@@ -2508,6 +2596,11 @@ onMounted(async () => {
 .workflow-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,.10); border-color: var(--mc-border); }
 .workflow-card:focus-visible { outline: 2px solid var(--mc-primary); outline-offset: 2px; }
 .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+/* 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：卡片发布状态徽标样式；代码来源：AI生成 */
+.card-top-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.card-status { font-size: 10px; padding: 3px 7px; border-radius: 999px; background: var(--mc-primary-bg); color: var(--mc-primary); white-space: nowrap; }
+.card-status--dirty { background: rgba(230,126,34,.12); color: #e67e22; }
+.card-status--draft { background: var(--mc-bg-muted); color: var(--mc-text-tertiary); }
 .card-icon { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; letter-spacing: -.02em; flex-shrink: 0; }
 .card-mode { flex: none; font-size: 11px; padding: 4px 8px; border-radius: 999px; background: var(--mc-bg-muted); color: var(--mc-text-secondary); }
 .card-body { display: flex; flex-direction: column; gap: 4px; min-height: 56px; }
@@ -2602,6 +2695,11 @@ onMounted(async () => {
 .editor-title-bar { text-align: center; padding: 10px 12px 8px; border-bottom: 1px solid var(--mc-border-light, var(--mc-border, #eee)); }
 .editor-title-name { font-size: 18px; font-weight: 700; color: var(--mc-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-title-desc { margin-top: 2px; font-size: 12px; color: var(--mc-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：编辑器发布状态徽标样式；代码来源：AI生成 */
+.editor-status-row { display: flex; justify-content: center; margin-top: 6px; }
+.publish-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--mc-primary-bg); color: var(--mc-primary); }
+.publish-badge--dirty { background: rgba(230,126,34,.12); color: #e67e22; }
+.publish-badge--draft { background: var(--mc-bg-muted); color: var(--mc-text-tertiary); }
 .editor-header { display: flex; gap: 8px; align-items: center; padding: 8px; border-bottom: 1px solid var(--mc-border, #eee); }
 .editor-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; width: 100%; }
 .editor-stats { display: flex; gap: 16px; padding: 6px 10px; font-size: 12px; color: var(--mc-text-muted, #888); }
@@ -2648,6 +2746,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .file-picker input { display: none; }
 .file-name { padding: 8px 12px; font-size: 12px; font-family: monospace; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+/* 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：发布确认弹框说明文案样式；代码来源：AI生成 */
+.publish-hint { font-size: 12px; color: var(--mc-text-secondary); line-height: 1.5; padding-bottom: 8px; }
 .child-node-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .child-node-option { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--mc-border-light); border-radius: 10px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; font-size: 12px; text-align: left; }
 .child-node-option:hover { border-color: var(--mc-primary); background: var(--mc-primary-bg); }

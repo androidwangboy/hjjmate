@@ -2,6 +2,7 @@ package vip.mate.workflow.dify;
 
 // 修改人:祝奔；时间：2026-12-09T04:31:37.348Z；修改原因/内容：第11步增加运行持久化、中止、失败点重跑与会话变量写回测试；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T04:31:53.958Z；修改原因/内容：会话变量以 JSON 文本存储，断言改为包含匹配；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：运行生命周期测试改走调试运行端点，正式运行仅使用发布快照；代码来源：AI生成
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -49,7 +50,7 @@ class DifyRunLifecycleTest {
         DifyWorkflowRunRequest request = new DifyWorkflowRunRequest();
         request.setInputsJson("{\"query\":\"hello\"}");
         request.setConversationId("conv-run-1");
-        DifyRunExecutionResponse result = workflowService.startRun(workspaceId, workflowId, request);
+        DifyRunExecutionResponse result = workflowService.startDebugRun(workspaceId, workflowId, request);
 
         assertEquals("COMPLETED", result.state(), result.errorMessage());
         assertNotNull(result.runId());
@@ -71,7 +72,7 @@ class DifyRunLifecycleTest {
         long workflowId = createWorkflow(workspaceId);
         DifyWorkflowRunRequest request = new DifyWorkflowRunRequest();
         request.setInputsJson("{\"query\":\"x\"}");
-        DifyRunExecutionResponse run = workflowService.startRun(workspaceId, workflowId, request);
+        DifyRunExecutionResponse run = workflowService.startDebugRun(workspaceId, workflowId, request);
 
         DifyRunExecutionResponse aborted = workflowService.abortRun(workspaceId, run.runId());
         assertEquals("ABORTED", aborted.state());
@@ -84,7 +85,7 @@ class DifyRunLifecycleTest {
         long workflowId = createWorkflow(workspaceId);
         DifyWorkflowRunRequest request = new DifyWorkflowRunRequest();
         request.setInputsJson("{\"query\":\"retry\"}");
-        DifyRunExecutionResponse first = workflowService.startRun(workspaceId, workflowId, request);
+        DifyRunExecutionResponse first = workflowService.startDebugRun(workspaceId, workflowId, request);
         assertEquals("COMPLETED", first.state());
 
         var entity = runMapper.selectById(first.runId());

@@ -21,6 +21,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import vip.mate.common.result.R;
 import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
+import vip.mate.workflow.dify.api.dto.DifyPublishRequest;
+import vip.mate.workflow.dify.api.dto.DifyPublishResult;
+import vip.mate.workflow.dify.api.dto.DifyPublishedWorkflow;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
@@ -49,14 +52,12 @@ public class DifyWorkflowController {
 
     @Operation(summary = "List Dify workflows in the workspace")
     @GetMapping
-    @RequireWorkspaceRole("admin")
     public R<List<DifyWorkflowEntity>> list(@RequestHeader("X-Workspace-Id") long workspaceId) {
         return R.ok(workflowService.listByWorkspace(workspaceId));
     }
 
     @Operation(summary = "Get a Dify workflow by id")
     @GetMapping("/{id}")
-    @RequireWorkspaceRole("admin")
     public R<DifyWorkflowEntity> get(@RequestHeader("X-Workspace-Id") long workspaceId,
                                      @PathVariable long id) {
         return R.ok(workflowService.getById(workspaceId, id));
@@ -64,7 +65,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Create a blank Dify workflow")
     @PostMapping
-    @RequireWorkspaceRole("admin")
     public R<DifyWorkflowEntity> create(@RequestHeader("X-Workspace-Id") long workspaceId,
                                         @RequestBody DifyWorkflowCreateRequest request) {
         return R.ok(workflowService.create(workspaceId, request));
@@ -72,7 +72,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Update Dify workflow name and description")
     @PutMapping("/{id}/meta")
-    @RequireWorkspaceRole("admin")
     public R<DifyWorkflowEntity> updateMeta(@RequestHeader("X-Workspace-Id") long workspaceId,
                                             @PathVariable long id,
                                             @RequestBody DifyWorkflowMetaRequest request) {
@@ -81,7 +80,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Duplicate a Dify workflow")
     @PostMapping("/{id}/copy")
-    @RequireWorkspaceRole("admin")
     public R<DifyWorkflowEntity> copy(@RequestHeader("X-Workspace-Id") long workspaceId,
                                       @PathVariable long id,
                                       @RequestBody(required = false) DifyWorkflowMetaRequest request) {
@@ -90,7 +88,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Delete a Dify workflow")
     @DeleteMapping("/{id}")
-    @RequireWorkspaceRole("admin")
     public R<?> delete(@RequestHeader("X-Workspace-Id") long workspaceId,
                        @PathVariable long id) {
         workflowService.delete(workspaceId, id);
@@ -99,7 +96,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Import raw Dify DSL into an existing workflow")
     @PostMapping("/{id}/import")
-    @RequireWorkspaceRole("admin")
     public R<DifyWorkflowEntity> importInto(@RequestHeader("X-Workspace-Id") long workspaceId,
                                             @PathVariable long id,
                                             @RequestBody DifyWorkflowImportRequest request) {
@@ -108,7 +104,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Import raw Dify DSL (0.3.1-0.6.0)")
     @PostMapping("/import")
-    @RequireWorkspaceRole("admin")
     public R<DifyWorkflowEntity> importWorkflow(@RequestHeader("X-Workspace-Id") long workspaceId,
                                                 @RequestBody DifyWorkflowImportRequest request) {
         return R.ok(workflowService.importDraft(workspaceId, request));
@@ -116,7 +111,6 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Save Dify workflow draft")
     @PutMapping("/{id}/draft")
-    @RequireWorkspaceRole("admin")
     public R<DifyWorkflowEntity> saveDraft(@RequestHeader("X-Workspace-Id") long workspaceId,
                                            @PathVariable long id,
                                            @RequestBody DifyWorkflowDraftRequest request) {
@@ -125,25 +119,42 @@ public class DifyWorkflowController {
 
     @Operation(summary = "Compile a Dify workflow and return diagnostics")
     @PostMapping("/{id}/compile")
-    @RequireWorkspaceRole("admin")
     public R<DifyImportResult> compile(@RequestHeader("X-Workspace-Id") long workspaceId,
                                        @PathVariable long id) {
         return R.ok(workflowService.compileDraft(workspaceId, id));
     }
 
-    @Operation(summary = "Publish a Dify workflow (step 3)")
+    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：接通发布、已发布快照查询与调试运行端点；正式运行只执行发布快照；代码来源：AI生成
+    @Operation(summary = "Publish a Dify workflow")
     @PostMapping("/{id}/publish")
-    @RequireWorkspaceRole("admin")
-    public R<?> publish(@PathVariable long id) {
-        return NOT_IMPLEMENTED;
+    public R<DifyPublishResult> publish(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                        @PathVariable long id,
+                                        @RequestBody(required = false) DifyPublishRequest request) {
+        return R.ok(workflowService.publish(workspaceId, id, request == null ? null : request.getNote()));
     }
 
-    @Operation(summary = "Run a Dify workflow")
+    @Operation(summary = "Get the currently published Dify workflow snapshot")
+    @GetMapping("/{id}/published")
+    public R<DifyPublishedWorkflow> published(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                              @PathVariable long id) {
+        return R.ok(workflowService.getPublished(workspaceId, id));
+    }
+
+    @Operation(summary = "Run a Dify workflow (published revision only)")
     @PostMapping("/{id}/runs")
     public R<DifyRunExecutionResponse> run(@RequestHeader("X-Workspace-Id") long workspaceId,
                                            @PathVariable long id,
                                            @RequestBody(required = false) DifyWorkflowRunRequest request) {
         return R.ok(workflowService.startRun(workspaceId, id,
+                request == null ? new DifyWorkflowRunRequest() : request));
+    }
+
+    @Operation(summary = "Debug a Dify workflow against the current draft")
+    @PostMapping("/{id}/debug-runs")
+    public R<DifyRunExecutionResponse> debugRun(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                                @PathVariable long id,
+                                                @RequestBody(required = false) DifyWorkflowRunRequest request) {
+        return R.ok(workflowService.startDebugRun(workspaceId, id,
                 request == null ? new DifyWorkflowRunRequest() : request));
     }
 

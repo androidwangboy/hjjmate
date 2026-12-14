@@ -1758,6 +1758,10 @@ export interface DifyWorkflowSummary {
   updatedBy?: string | null
   createTime?: string | null
   updateTime?: string | null
+  // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：增加草稿与发布状态字段，供列表和编辑器展示未发布修改；代码来源：AI生成
+  status?: string | null
+  dirty?: boolean | number | null
+  publishTime?: string | null
 }
 
 export interface DifyImportDiagnostic {
@@ -1776,6 +1780,21 @@ export interface DifyCompileResult {
   importedVersion: string
   normalizedVersion: string
   diagnostics: DifyImportDiagnostic[]
+}
+
+// 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：定义发布结果与已发布快照类型，支撑草稿/线上版本隔离；代码来源：AI生成
+export interface DifyPublishResult {
+  workflowId: number
+  revision: number
+  publishTime?: string | null
+  publishedBy?: string | number | null
+}
+
+export interface DifyPublishedWorkflow {
+  revision: number
+  graphJson: string
+  publishedBy?: string | number | null
+  publishTime?: string | null
 }
 
 export interface DifyModelMapping {
@@ -1818,8 +1837,14 @@ export const difyWorkflowApi = {
   saveDraft: (id: number, graphJson: string, importedDslVersion?: string) =>
     http.put<DifyWorkflowSummary>(`/dify/workflows/${id}/draft`, { graphJson, importedDslVersion }),
   compile: (id: number) => http.post<DifyCompileResult>(`/dify/workflows/${id}/compile`),
+  // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：新增发布、线上快照与调试运行接口，正式运行仍走 /runs；代码来源：AI生成
+  publish: (id: number, note?: string) =>
+    http.post<DifyPublishResult>(`/dify/workflows/${id}/publish`, { note }),
+  getPublished: (id: number) => http.get<DifyPublishedWorkflow | null>(`/dify/workflows/${id}/published`),
   run: (id: number, data?: { inputsJson?: string; conversationId?: string }) =>
     http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/runs`, data ?? {}),
+  debugRun: (id: number, data?: { inputsJson?: string; conversationId?: string }) =>
+    http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/debug-runs`, data ?? {}),
   exportDsl: (id: number) => http.post<string>(`/dify/workflows/${id}/export`),
   listModelMappings: () => http.get<DifyModelMapping[]>('/dify/workflows/model-mappings'),
   upsertModelMapping: (data: Omit<DifyModelMapping, 'id' | 'workspaceId'>) =>
