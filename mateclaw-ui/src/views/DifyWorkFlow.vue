@@ -122,6 +122,7 @@
                     <button @click.stop="editWorkflow(wf)">{{ t('difyWorkflow.actions.edit') }}</button>
                     <button @click.stop="copyWorkflow(wf)">{{ t('difyWorkflow.actions.copy') }}</button>
                     <button @click.stop="openCardImport(wf)">{{ t('difyWorkflow.actions.importDsl') }}</button>
+                    <!-- 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录入口移至画布顶部，卡片菜单不再展示；代码来源：AI生成 -->
                     <button class="danger" @click.stop="deleteWorkflow(wf)">{{ t('difyWorkflow.actions.delete') }}</button>
                   </div>
                 </div>
@@ -155,23 +156,15 @@
             </div>
             <header class="editor-header">
               <div class="editor-actions">
-                <label class="canvas-add-picker">
-                  <span class="visually-hidden">{{ t('difyWorkflow.addNode') }}</span>
-                  <select :value="''" class="canvas-add-select" @change="onAddNode">
-                    <option value="" disabled>+ {{ t('difyWorkflow.addNode') }}</option>
-                    <option v-for="type in addableTypes" :key="type" :value="type">
-                      + {{ nodeTypeLabel(type) }}
-                    </option>
-                  </select>
-                </label>
-                <button class="btn-ghost" :disabled="busy" @click="saveDraft">{{ t('difyWorkflow.save') }}</button>
-                <button class="btn-ghost" :disabled="busy" @click="compile">{{ t('difyWorkflow.compile') }}</button>
-                <button class="btn-ghost" :disabled="busy" @click="openDebug">{{ t('difyWorkflow.debug') }}</button>
+                <!-- 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：移除顶部添加节点/保存草稿/编译按钮，调试改为保存调试（先保存草稿、再编译、最后调试）；代码来源：AI生成 -->
+                <button class="btn-ghost" :disabled="busy" @click="openDebug">{{ t('difyWorkflow.saveDebug') }}</button>
                 <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：有调试轨迹时允许清除画布运行标记；代码来源：AI生成 -->
                 <button v-if="hasRunTrace" class="btn-ghost" @click="clearRunTrace">{{ t('difyWorkflow.clearTrace') }}</button>
                 <!-- 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：新增发布按钮，将编译通过的草稿固化为线上版本；代码来源：AI生成 -->
                 <button class="btn-primary" :disabled="busy || !selected?.draftJson" @click="openPublish">{{ t('difyWorkflow.publish') }}</button>
                 <button class="btn-ghost" :disabled="busy" @click="exportDsl">{{ t('difyWorkflow.export') }}</button>
+                <!-- 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：画布顶部增加运行记录入口，默认查询近7天；代码来源：AI生成 -->
+                <button class="btn-ghost" :disabled="busy" @click="openRunHistory(selected)">{{ t('difyWorkflow.actions.runHistory') }}</button>
               </div>
             </header>
 
@@ -780,10 +773,11 @@
         <div class="debug-header">
           <div class="debug-header-main">
             <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：调试抽屉支持在对话与运行详情间切换；代码来源：AI生成 -->
-            <button v-if="drawerMode === 'detail'" class="debug-back-btn" :title="t('difyWorkflow.backToDebug')" @click="drawerMode = 'chat'">←</button>
+            <!-- 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：详情返回按钮按来源回到调试或运行记录列表；代码来源：AI生成 -->
+            <button v-if="drawerMode === 'detail'" class="debug-back-btn" :title="detailReturnMode === 'history' ? t('difyWorkflow.backToHistory') : t('difyWorkflow.backToDebug')" @click="drawerMode = detailReturnMode">←</button>
             <div>
-              <div class="debug-title">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailTitle') : t('difyWorkflow.debugTitle') }}</div>
-              <div class="debug-hint">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailHint') : t('difyWorkflow.debugHint') }}</div>
+              <div class="debug-title">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailTitle') : drawerMode === 'history' ? t('difyWorkflow.runHistoryTitle') : t('difyWorkflow.debugTitle') }}</div>
+              <div class="debug-hint">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailHint') : drawerMode === 'history' ? t('difyWorkflow.runHistoryHint') : t('difyWorkflow.debugHint') }}</div>
             </div>
           </div>
           <button class="btn-ghost" @click="debugOpen = false">✕</button>
@@ -830,8 +824,76 @@
           </div>
         </template>
 
+        <!-- 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：运行记录列表，展示调用人、时间、耗时、状态与调试模式；代码来源：AI生成 -->
+        <template v-else-if="drawerMode === 'history'">
+          <!-- 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录工具栏增加日期范围查询，默认近7天；代码来源：AI生成 -->
+          <div class="history-toolbar">
+            <div class="history-filters">
+              <button
+                v-for="opt in historyFilterOptions"
+                :key="opt.value"
+                class="history-filter"
+                :class="{ active: historyFilter === opt.value }"
+                @click="changeHistoryFilter(opt.value)"
+              >{{ opt.label }}</button>
+            </div>
+            <div class="history-range">
+              <el-date-picker
+                v-model="historyDateRange"
+                type="daterange"
+                range-separator="–"
+                :start-placeholder="t('difyWorkflow.historyStartDate')"
+                :end-placeholder="t('difyWorkflow.historyEndDate')"
+                format="YYYY-MM-DD"
+                value-format="YYYY-MM-DD"
+                :clearable="false"
+                size="small"
+                @change="onHistoryDateChange()"
+              />
+              <button class="btn-ghost" :disabled="historyLoading" @click="void loadHistoryRuns()">{{ t('difyWorkflow.refresh') }}</button>
+            </div>
+          </div>
+          <div class="history-list">
+            <div v-if="historyLoading" class="diag-empty">{{ t('difyWorkflow.historyLoading') }}</div>
+            <div v-else-if="!historyRuns.length" class="diag-empty">{{ t('difyWorkflow.historyEmpty') }}</div>
+            <!-- 修改人:祝奔；时间：2026-12-14T09:04:19.000Z；修改原因/内容：已查看的运行记录行高亮，运行时间改为完整年月日时分秒；代码来源：AI生成 -->
+            <button
+              v-for="run in historyRuns"
+              :key="run.runId"
+              class="history-row"
+              :class="{ 'history-row--viewed': run.runId === viewedRunId }"
+              @click="openHistoryRunDetail(run.runId)"
+            >
+              <span class="history-row-main">
+                <span class="history-run-id">#{{ run.runId }}</span>
+                <span class="history-caller">{{ run.createdBy || 'system' }}</span>
+                <span class="history-time" :title="formatDateTime(run.startedAt)">{{ formatDateTime(run.startedAt) }}</span>
+              </span>
+              <span class="history-row-meta">
+                <span class="history-elapsed">{{ formatDuration(run.elapsedMs) }}</span>
+                <span class="history-status" :class="run.state === 'COMPLETED' ? 'ok' : 'error'">
+                  {{ run.state === 'COMPLETED' ? t('difyWorkflow.historySuccess') : t('difyWorkflow.historyFailed') }}
+                </span>
+                <span class="history-mode" :class="{ 'history-mode--debug': run.runType === 'DEBUG' }">
+                  {{ run.runType === 'DEBUG' ? t('difyWorkflow.historyDebug') : t('difyWorkflow.historyPublished') }}
+                </span>
+              </span>
+            </button>
+          </div>
+          <!-- 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录列表分页，默认 15 条/页，可自定义至 100 条/页；代码来源：AI生成 -->
+          <div class="history-pager">
+            <McPagination
+              v-model:page="historyPage"
+              v-model:size="historySize"
+              :total="historyTotal"
+              :sizes="[15, 20, 30, 50, 100]"
+              @change="void loadHistoryRuns()"
+            />
+          </div>
+        </template>
+
         <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行详情视图，逐节点展示入参、出参、耗时与错误原因；代码来源：AI生成 -->
-        <div v-else class="debug-detail">
+        <div v-else-if="drawerMode === 'detail'" class="debug-detail">
           <div v-if="!detailData" class="diag-empty">{{ t('difyWorkflow.noRunDetails') }}</div>
           <template v-else>
             <div class="detail-summary">
@@ -953,6 +1015,7 @@ import {
   type DifyNodeExecution,
   type DifyPublishedWorkflow,
   type DifyRunExecutionResponse,
+  type DifyWorkflowRunSummary,
   type DifyWorkflowSummary,
 } from '@/api'
 
@@ -1024,7 +1087,28 @@ interface DebugMessageMeta {
 }
 const debugInputs = ref<Record<string, any>>({})
 const debugMessages = ref<Array<{ role: 'user' | 'assistant'; content: string; meta?: DebugMessageMeta }>>([])
-const drawerMode = ref<'chat' | 'detail'>('chat')
+const drawerMode = ref<'chat' | 'history' | 'detail'>('chat')
+// 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加运行记录抽屉状态与详情返回来源；代码来源：AI生成
+const detailReturnMode = ref<'chat' | 'history'>('chat')
+const historyWorkflow = ref<DifyWorkflowSummary | null>(null)
+const historyRuns = ref<DifyWorkflowRunSummary[]>([])
+// 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录分页状态，默认每页 15 条、最多 100 条；代码来源：AI生成
+const historyPage = ref(1)
+const historySize = ref(15)
+const historyTotal = ref(0)
+// 修改人:祝奔；时间：2026-12-14T09:04:19.000Z；修改原因/内容：记录最近查看的运行记录，返回列表后保持高亮；代码来源：AI生成
+const viewedRunId = ref<number | null>(null)
+const historyFilter = ref<'ALL' | 'DEBUG' | 'PUBLISHED'>('ALL')
+// 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录默认查询近7天（今天往前6天至今天）；代码来源：AI生成
+function defaultHistoryDateRange(): [string, string] {
+  const end = new Date()
+  const start = new Date(end)
+  start.setDate(start.getDate() - 6)
+  const format = (value: Date) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
+  return [format(start), format(end)]
+}
+const historyDateRange = ref<[string, string]>(defaultHistoryDateRange())
+const historyLoading = ref(false)
 const detailData = ref<DebugMessageMeta | null>(null)
 const expandedDetailNodes = ref<Set<string>>(new Set())
 // 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：增加迭代容器与轮次的展开状态，供运行详情分组展示；代码来源：AI生成
@@ -1701,6 +1785,15 @@ function formatTime(value?: string | null): string {
   return date.toLocaleString()
 }
 
+// 修改人:祝奔；时间：2026-12-14T09:04:19.000Z；修改原因/内容：运行时间按年-月-日 时:分:秒固定格式展示，避免相对时间无法判断具体时刻；代码来源：AI生成
+function formatDateTime(value?: string | null): string {
+  if (!value) return t('difyWorkflow.notModified')
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 function workspaceId(): string {
   return localStorage.getItem('mc-workspace-id') ?? '1'
 }
@@ -2082,6 +2175,92 @@ async function confirmPublish() {
   }
 }
 
+// 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：运行记录查询、筛选与详情复用逻辑；代码来源：AI生成
+const historyFilterOptions = computed(() => [
+  { value: 'ALL' as const, label: t('difyWorkflow.historyAll') },
+  { value: 'DEBUG' as const, label: t('difyWorkflow.historyDebug') },
+  { value: 'PUBLISHED' as const, label: t('difyWorkflow.historyPublished') },
+])
+
+// 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录入口改由画布顶部传入当前工作流，并重置为近7天；代码来源：AI生成
+function openRunHistory(wf: DifyWorkflowSummary | null) {
+  if (!wf) return
+  openMenuId.value = null
+  historyWorkflow.value = wf
+  historyFilter.value = 'ALL'
+  historyDateRange.value = defaultHistoryDateRange()
+  // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：重新打开运行记录时回到第一页；代码来源：AI生成
+  historyPage.value = 1
+  historyTotal.value = 0
+  // 修改人:祝奔；时间：2026-12-14T09:04:19.000Z；修改原因/内容：重新打开运行记录时清除上一次的高亮；代码来源：AI生成
+  viewedRunId.value = null
+  historyRuns.value = []
+  detailReturnMode.value = 'history'
+  drawerMode.value = 'history'
+  debugOpen.value = true
+  void loadHistoryRuns()
+}
+
+// 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：筛选或日期变化后回到第一页再查询；代码来源：AI生成
+function changeHistoryFilter(value: 'ALL' | 'DEBUG' | 'PUBLISHED') {
+  historyFilter.value = value
+  historyPage.value = 1
+  void loadHistoryRuns()
+}
+
+function onHistoryDateChange() {
+  historyPage.value = 1
+  void loadHistoryRuns()
+}
+
+async function loadHistoryRuns() {
+  if (!historyWorkflow.value) return
+  historyLoading.value = true
+  try {
+    const runType = historyFilter.value === 'ALL' ? undefined : historyFilter.value
+    // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：按分页参数查询并接收总数；代码来源：AI生成
+    const [startDate, endDate] = historyDateRange.value ?? []
+    const res = await difyWorkflowApi.listRuns(historyWorkflow.value.id, {
+      runType,
+      startDate,
+      endDate,
+      page: historyPage.value,
+      size: historySize.value,
+    })
+    historyRuns.value = res.data?.records ?? []
+    historyTotal.value = Number(res.data?.total ?? 0)
+  } catch {
+    historyRuns.value = []
+    historyTotal.value = 0
+    notify(t('difyWorkflow.historyLoadFailed'))
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+async function openHistoryRunDetail(runId: number) {
+  // 修改人:祝奔；时间：2026-12-14T09:04:19.000Z；修改原因/内容：打开详情即标记该行，返回列表后仍可识别已查看记录；代码来源：AI生成
+  viewedRunId.value = runId
+  historyLoading.value = true
+  try {
+    const res = await difyWorkflowApi.getRun(runId)
+    const result = res.data
+    detailData.value = {
+      runId: result?.runId ?? runId,
+      state: result?.state ?? 'FAILED',
+      elapsedMs: result?.elapsedMs ?? null,
+      failedNodeId: result?.failedNodeId ?? null,
+      executions: result?.nodeExecutions ?? [],
+    }
+    detailReturnMode.value = 'history'
+    drawerMode.value = 'detail'
+  } catch {
+    notify(t('difyWorkflow.historyDetailFailed'))
+  } finally {
+    historyLoading.value = false
+  }
+}
+
 async function openDebug() {
   if (!selected.value || busy.value) return
   busy.value = true
@@ -2340,6 +2519,8 @@ function toggleDetailRound(containerId: string, index: number) {
 function openRunDetails(meta?: DebugMessageMeta) {
   if (!meta) return
   detailData.value = meta
+  // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：从调试对话打开详情时记录返回来源；代码来源：AI生成
+  detailReturnMode.value = 'chat'
   drawerMode.value = 'detail'
   const expanded = new Set<string>()
   const expandedIter = new Set<string>()
@@ -2531,13 +2712,7 @@ function onConnect(connection: Connection) {
   draftJson.value = connectNodes(draftJson.value, connection)
 }
 
-function onAddNode(e: Event) {
-  const selectEl = e.target as HTMLSelectElement
-  const type = selectEl.value
-  selectEl.value = ''
-  if (!type) return
-  draftJson.value = addNodeToGraph(draftJson.value, type, { x: 320, y: 200 + nodes.value.length * 30 })
-}
+// 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：顶部添加节点下拉已移除，新增节点统一通过画布右键菜单，清理对应处理函数；代码来源：AI生成
 
 function confirmAddChildNode(nodeType: string) {
   const target = childNodeTarget.value
@@ -3260,7 +3435,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .child-node-option:hover { border-color: var(--mc-primary); background: var(--mc-primary-bg); }
 .child-node-icon { flex: none; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: var(--mc-primary-bg); color: var(--mc-primary); font-size: 10px; font-weight: 700; }
 .debug-backdrop { position: fixed; inset: 0; z-index: 2200; background: rgba(0,0,0,.28); display: flex; justify-content: flex-end; }
-.debug-drawer { width: min(440px, 92vw); height: 100%; display: flex; flex-direction: column; background: var(--mc-bg-elevated); box-shadow: -8px 0 32px rgba(0,0,0,.18); }
+/* 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：调试与运行记录抽屉加宽，便于查看运行详情；代码来源：AI生成 */
+.debug-drawer { width: min(720px, 94vw); height: 100%; display: flex; flex-direction: column; background: var(--mc-bg-elevated); box-shadow: -8px 0 32px rgba(0,0,0,.18); }
 .debug-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px; border-bottom: 1px solid var(--mc-border-light); }
 .debug-title { font-size: 16px; font-weight: 700; color: var(--mc-text-primary); }
 .debug-hint { margin-top: 4px; font-size: 11px; color: var(--mc-text-tertiary); line-height: 1.5; }
@@ -3315,5 +3491,30 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .detail-round-name { flex: none; font-weight: 600; }
 .detail-round-count { margin-left: auto; flex: none; font-size: 10px; color: var(--mc-text-tertiary); }
 .detail-round-empty { padding: 8px 10px; }
+/* 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：运行记录列表与状态徽标样式；代码来源：AI生成 */
+/* 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录工具栏增加日期范围区域并允许换行；代码来源：AI生成 */
+.history-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--mc-border-light); }
+.history-filters { display: flex; gap: 6px; }
+.history-range { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.history-range .el-date-editor { max-width: 280px; }
+.history-filter { padding: 4px 10px; border: 1px solid var(--mc-border-light); border-radius: 999px; background: var(--mc-bg-elevated); color: var(--mc-text-secondary); font-size: 11px; cursor: pointer; }
+.history-filter.active, .history-filter:hover { border-color: var(--mc-primary); color: var(--mc-primary); background: var(--mc-primary-bg); }
+.history-list { flex: 1; overflow: auto; padding: 8px 12px; }
+/* 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录分页条固定在抽屉底部；代码来源：AI生成 */
+.history-pager { display: flex; justify-content: center; flex: none; padding: 8px 12px 12px; border-top: 1px solid var(--mc-border-light); }
+.history-row { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 9px 10px; margin-bottom: 8px; border: 1px solid var(--mc-border-light); border-radius: 8px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; text-align: left; font-family: inherit; }
+.history-row:hover { border-color: var(--mc-primary); background: var(--mc-primary-bg); }
+/* 修改人:祝奔；时间：2026-12-14T09:04:19.000Z；修改原因/内容：已查看运行记录行保留高亮，便于返回列表后识别；代码来源：AI生成 */
+.history-row--viewed, .history-row--viewed:hover { border-color: var(--mc-primary); background: var(--mc-primary-bg); box-shadow: inset 3px 0 0 var(--mc-primary); }
+.history-row-main, .history-row-meta { display: flex; align-items: center; gap: 8px; }
+.history-row-meta { justify-content: space-between; }
+.history-run-id { flex: none; font-family: monospace; font-size: 11px; color: var(--mc-text-tertiary); }
+.history-caller { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-time, .history-elapsed { flex: none; font-size: 11px; color: var(--mc-text-tertiary); font-variant-numeric: tabular-nums; }
+.history-status, .history-mode { flex: none; padding: 2px 7px; border-radius: 999px; font-size: 10px; }
+.history-status.ok { background: rgba(34,197,94,.12); color: #22c55e; }
+.history-status.error { background: rgba(239,68,68,.12); color: #ef4444; }
+.history-mode { background: var(--mc-bg-muted); color: var(--mc-text-secondary); }
+.history-mode--debug { background: rgba(59,130,246,.12); color: #3b82f6; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 16px; border-radius: 6px; z-index: 3000; }
 </style>

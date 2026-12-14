@@ -28,6 +28,9 @@ public class DifyWorkflowRunEntity {
     /** DEBUG / PUBLISHED。DEBUG 运行没有发布修订，revisionId 为 null。 */
     private String runType;
 
+    // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：记录运行发起人，供运行记录列表展示调用人；代码来源：AI生成
+    private String createdBy;
+
     private Long workspaceId;
 
     /** advanced-chat 会话标识，为空表示普通 workflow 运行。 */

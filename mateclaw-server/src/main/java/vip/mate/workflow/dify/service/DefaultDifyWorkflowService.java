@@ -10,6 +10,9 @@ package vip.mate.workflow.dify.service;
 // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：实现草稿与发布版本隔离：发布生成不可变修订，正式运行取发布快照、调试运行取草稿；代码来源：AI生成
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+// 修改人:祝奔；时间：2026-12-14T09:12:48.000Z；修改原因/内容：修正 IPage 导入路径为 core.metadata；代码来源：AI生成
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -22,6 +25,7 @@ import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
 import vip.mate.workflow.dify.api.dto.DifyPublishResult;
 import vip.mate.workflow.dify.api.dto.DifyPublishedWorkflow;
 import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowRunSummary;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
@@ -39,6 +43,7 @@ import vip.mate.workflow.dify.runtime.nodes.DifyNodeRegistries;
 import vip.mate.workflow.runtime.PayloadStore;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -469,6 +474,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         run.setWorkflowId(workflowId);
         run.setRevisionId(revisionId);
         run.setRunType(debug ? "DEBUG" : "PUBLISHED");
+        // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：写入运行发起人，供运行记录列表展示；代码来源：AI生成
+        run.setCreatedBy(currentUsername());
         run.setWorkspaceId(workspaceId);
         run.setConversationId(request.getConversationId());
         run.setState("RUNNING");
@@ -508,6 +515,36 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     @Override
     public DifyRunExecutionResponse getRun(long workspaceId, long runId) {
         return toResponse(requireRun(workspaceId, runId), nodeExecutions(runId));
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：实现运行记录列表查询，按工作区/工作流隔离并按类型过滤；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：按开始日期范围过滤运行记录，结束日期采用次日零点开区间；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：改用 selectPage 分页并返回总数，page 从 1 开始、size 限 1-100；代码来源：AI生成
+    @Override
+    public IPage<DifyWorkflowRunSummary> listRuns(long workspaceId, long workflowId, String runType,
+                                                  LocalDate startDate, LocalDate endDate, int page, int size) {
+        LambdaQueryWrapper<DifyWorkflowRunEntity> query = new LambdaQueryWrapper<DifyWorkflowRunEntity>()
+                .eq(DifyWorkflowRunEntity::getWorkspaceId, workspaceId)
+                .eq(DifyWorkflowRunEntity::getWorkflowId, workflowId)
+                .eq(DifyWorkflowRunEntity::getDeleted, 0)
+                .eq(runType != null && !runType.isBlank(), DifyWorkflowRunEntity::getRunType, runType)
+                .ge(startDate != null, DifyWorkflowRunEntity::getStartedAt,
+                        startDate == null ? null : startDate.atStartOfDay())
+                .lt(endDate != null, DifyWorkflowRunEntity::getStartedAt,
+                        endDate == null ? null : endDate.plusDays(1).atStartOfDay())
+                .orderByDesc(DifyWorkflowRunEntity::getId);
+        Page<DifyWorkflowRunEntity> pageable = new Page<>(Math.max(1, page), Math.max(1, Math.min(size, 100)));
+        return runMapper.selectPage(pageable, query).convert(this::toRunSummary);
+    }
+
+    private DifyWorkflowRunSummary toRunSummary(DifyWorkflowRunEntity run) {
+        Long elapsed = null;
+        if (run.getStartedAt() != null && run.getCompletedAt() != null) {
+            elapsed = Math.max(0, Duration.between(run.getStartedAt(), run.getCompletedAt()).toMillis());
+        }
+        return new DifyWorkflowRunSummary(
+                run.getId(), run.getRunType(), run.getState(), run.getCreatedBy(),
+                run.getStartedAt(), run.getCompletedAt(), elapsed, run.getMode(), run.getErrorMessage());
     }
 
     private DifyWorkflowEntity requireWorkflow(long workspaceId, long id) {

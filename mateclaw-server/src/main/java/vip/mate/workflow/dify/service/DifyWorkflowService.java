@@ -6,9 +6,12 @@ package vip.mate.workflow.dify.service;
 // 修改人:祝奔；时间：2026-12-09T04:29:28.588Z；修改原因/内容：第11步增加运行、中止、失败点重跑与运行查询；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：增加创建、复制、删除、覆盖导入与元数据更新方法；代码来源：AI生成
 
+// 修改人:祝奔；时间：2026-12-14T09:12:48.000Z；修改原因/内容：修正 IPage 导入路径为 core.metadata；代码来源：AI生成
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import vip.mate.workflow.dify.api.dto.DifyPublishResult;
 import vip.mate.workflow.dify.api.dto.DifyPublishedWorkflow;
 import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowRunSummary;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
@@ -19,6 +22,7 @@ import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
 import vip.mate.workflow.dify.model.DifyModelMappingEntity;
 import vip.mate.workflow.dify.model.DifyWorkflowEntity;
 
+import java.time.LocalDate;
 import java.util.List;
 
 public interface DifyWorkflowService {
@@ -81,4 +85,11 @@ public interface DifyWorkflowService {
 
     /** 查询运行记录与节点轨迹。 */
     DifyRunExecutionResponse getRun(long workspaceId, long runId);
+
+    // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加按工作流查询运行记录列表接口；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录查询增加起止日期过滤参数；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录改为分页查询，每页条数上限 100；代码来源：AI生成
+    /** 查询工作流的运行记录摘要；runType 为 DEBUG/PUBLISHED，为空表示不过滤；startDate/endDate 按开始时间闭区间过滤，为空表示不过滤。 */
+    IPage<DifyWorkflowRunSummary> listRuns(long workspaceId, long workflowId, String runType,
+                                            LocalDate startDate, LocalDate endDate, int page, int size);
 }

@@ -1833,6 +1833,27 @@ export interface DifyRunExecutionResponse {
   elapsedMs?: number | null
 }
 
+// 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加工作流运行记录摘要类型，供卡片运行记录查询展示；代码来源：AI生成
+export interface DifyWorkflowRunSummary {
+  runId: number
+  runType: string
+  state: string
+  createdBy?: string | null
+  startedAt?: string | null
+  completedAt?: string | null
+  elapsedMs?: number | null
+  mode?: string | null
+  errorMessage?: string | null
+}
+
+// 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录分页结果类型；代码来源：AI生成
+export interface DifyWorkflowRunPage {
+  records: DifyWorkflowRunSummary[]
+  total: number
+  page: number
+  size: number
+}
+
 /** Dify 通道独立于现有 workflowApi；两者不共用表、不改彼此行为。 */
 // 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：增加创建、复制、删除、覆盖导入与元数据更新接口；代码来源：AI生成
 export const difyWorkflowApi = {
@@ -1861,6 +1882,12 @@ export const difyWorkflowApi = {
     http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/runs`, data ?? {}),
   debugRun: (id: number, data?: { inputsJson?: string; conversationId?: string }) =>
     http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/debug-runs`, data ?? {}),
+  // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加运行记录列表与单条运行详情查询接口；代码来源：AI生成
+  // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录查询支持按开始日期范围过滤；代码来源：AI生成
+  // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录改为分页查询，默认每页 15 条、最多 100 条；代码来源：AI生成
+  listRuns: (id: number, params?: { runType?: string; startDate?: string; endDate?: string; page?: number; size?: number }) =>
+    http.get<DifyWorkflowRunPage>(`/dify/workflows/${id}/runs`, { params }),
+  getRun: (runId: number) => http.get<DifyRunExecutionResponse>(`/dify/workflows/runs/${runId}`),
   exportDsl: (id: number) => http.post<string>(`/dify/workflows/${id}/export`),
   listModelMappings: () => http.get<DifyModelMapping[]>('/dify/workflows/model-mappings'),
   upsertModelMapping: (data: Omit<DifyModelMapping, 'id' | 'workspaceId'>) =>

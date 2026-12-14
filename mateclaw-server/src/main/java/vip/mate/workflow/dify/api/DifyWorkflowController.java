@@ -9,7 +9,10 @@ package vip.mate.workflow.dify.api;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+// 修改人:祝奔；时间：2026-12-14T09:12:48.000Z；修改原因/内容：修正 IPage 导入路径为 core.metadata；代码来源：AI生成
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,6 +21,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vip.mate.common.result.R;
 import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
@@ -29,6 +33,7 @@ import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowImportRequest;
 import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowRunSummary;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowRunRequest;
 import vip.mate.workflow.dify.dto.DifyImportResult;
 import vip.mate.workflow.dify.model.DifyModelMappingEntity;
@@ -36,7 +41,10 @@ import vip.mate.workflow.dify.model.DifyWorkflowEntity;
 import vip.mate.workflow.dify.service.DifyWorkflowService;
 import vip.mate.workspace.core.annotation.RequireWorkspaceRole;
 
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Dify 兼容工作流 REST 入口，与现有 /api/v1/workflows 完全隔离。 */
 @Tag(name = "Dify 兼容工作流")
@@ -138,6 +146,30 @@ public class DifyWorkflowController {
     public R<DifyPublishedWorkflow> published(@RequestHeader("X-Workspace-Id") long workspaceId,
                                               @PathVariable long id) {
         return R.ok(workflowService.getPublished(workspaceId, id));
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加工作流运行记录查询端点；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录查询端点增加 startDate/endDate 日期参数；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录改为分页端点，默认 15 条/页、最多 100 条/页；代码来源：AI生成
+    @Operation(summary = "List Dify workflow runs (paginated)")
+    @GetMapping("/{id}/runs")
+    public R<Map<String, Object>> listRuns(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                           @PathVariable long id,
+                                           @RequestParam(required = false) String runType,
+                                           @RequestParam(required = false)
+                                           @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+                                           @RequestParam(required = false)
+                                           @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+                                           @RequestParam(defaultValue = "1") int page,
+                                           @RequestParam(defaultValue = "15") int size) {
+        IPage<DifyWorkflowRunSummary> result = workflowService.listRuns(
+                workspaceId, id, runType, startDate, endDate, page, size);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("records", result.getRecords());
+        data.put("total", result.getTotal());
+        data.put("page", result.getCurrent());
+        data.put("size", result.getSize());
+        return R.ok(data);
     }
 
     @Operation(summary = "Run a Dify workflow (published revision only)")
