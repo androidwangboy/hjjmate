@@ -157,14 +157,16 @@
             <header class="editor-header">
               <div class="editor-actions">
                 <!-- 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：移除顶部添加节点/保存草稿/编译按钮，调试改为保存调试（先保存草稿、再编译、最后调试）；代码来源：AI生成 -->
-                <button class="btn-ghost" :disabled="busy" @click="openDebug">{{ t('difyWorkflow.saveDebug') }}</button>
+                <button class="btn-ghost" :disabled="busy || Boolean(viewingRevision)" @click="openDebug">{{ t('difyWorkflow.saveDebug') }}</button>
                 <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：有调试轨迹时允许清除画布运行标记；代码来源：AI生成 -->
                 <button v-if="hasRunTrace" class="btn-ghost" @click="clearRunTrace">{{ t('difyWorkflow.clearTrace') }}</button>
                 <!-- 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：新增发布按钮，将编译通过的草稿固化为线上版本；代码来源：AI生成 -->
-                <button class="btn-primary" :disabled="busy || !selected?.draftJson" @click="openPublish">{{ t('difyWorkflow.publish') }}</button>
-                <button class="btn-ghost" :disabled="busy" @click="exportDsl">{{ t('difyWorkflow.export') }}</button>
+                <button class="btn-primary" :disabled="busy || !selected?.draftJson || Boolean(viewingRevision)" @click="openPublish">{{ t('difyWorkflow.publish') }}</button>
+                <button class="btn-ghost" :disabled="busy || Boolean(viewingRevision)" @click="exportDsl">{{ t('difyWorkflow.export') }}</button>
                 <!-- 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：画布顶部增加运行记录入口，默认查询近7天；代码来源：AI生成 -->
                 <button class="btn-ghost" :disabled="busy" @click="openRunHistory(selected)">{{ t('difyWorkflow.actions.runHistory') }}</button>
+                <!-- 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：画布顶部增加版本历史入口；代码来源：AI生成 -->
+                <button class="btn-ghost" :disabled="busy" @click="openVersionHistory()">{{ t('difyWorkflow.versionHistory') }}</button>
               </div>
             </header>
 
@@ -174,6 +176,7 @@
             </div>
 
             <div class="dify-canvas-wrap">
+              <!-- 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：查看历史版本时画布只读，避免误改草稿；代码来源：AI生成 -->
               <VueFlow
                 v-if="nodes.length"
                 ref="flowRef"
@@ -182,8 +185,8 @@
                 :nodes="nodes"
                 :edges="edges"
                 :node-types="nodeTypes"
-                :nodes-draggable="true"
-                :nodes-connectable="true"
+                :nodes-draggable="!viewingRevision"
+                :nodes-connectable="!viewingRevision"
                 :elements-selectable="true"
                 :pan-on-drag="true"
                 :zoom-on-scroll="true"
@@ -202,7 +205,12 @@
                 <Background :gap="[14, 14]" :size="2" color="var(--mc-border-light)" />
                 <Controls show-zoom show-fit-view show-interactive />
               </VueFlow>
-              <div v-else class="canvas-empty">{{ t('difyWorkflow.listEmpty') }}</div>
+              <!-- 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：历史版本查看态提示与返回草稿入口；代码来源：AI生成 -->
+              <div v-if="viewingRevision" class="version-view-banner">
+                <span>{{ t('difyWorkflow.versionViewing', { v: `v${viewingRevision.revision}` }) }}</span>
+                <button class="link-btn" @click="backToDraft()">{{ t('difyWorkflow.versionBackToDraft') }}</button>
+              </div>
+              <div v-if="!viewingRevision && !nodes.length" class="canvas-empty">{{ t('difyWorkflow.listEmpty') }}</div>
               <div
                 v-if="canvasMenu"
                 class="canvas-context-menu"
@@ -240,7 +248,9 @@
             </div>
           </section>
 
-          <aside v-if="selectedNode" class="dify-inspector">
+          <!-- 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：历史版本节点属性只读展示，允许选中节点查看；代码来源：AI生成 -->
+          <aside v-if="selectedNode" class="dify-inspector" :class="{ 'dify-inspector--readonly': Boolean(viewingRevision) }">
+            <fieldset class="inspector-fieldset" :disabled="Boolean(viewingRevision)">
             <div class="inspector-title">{{ t('difyWorkflow.properties') }}</div>
             <label class="field">
               <span>{{ t('difyWorkflow.nodeTitle') }}</span>
@@ -656,6 +666,7 @@
                 </button>
               </div>
             </div>
+            </fieldset>
           </aside>
         </div>
       </div>
@@ -768,7 +779,13 @@
       </div>
     </div>
 
-    <div v-if="debugOpen" class="debug-backdrop" @click.self="debugOpen = false">
+    <!-- 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：版本历史抽屉改为非模态悬浮，不遮挡画布与节点属性面板；代码来源：AI生成 -->
+    <div
+      v-if="debugOpen"
+      class="debug-backdrop"
+      :class="{ 'debug-backdrop--floating': drawerMode === 'versions' }"
+      @click.self="debugOpen = false"
+    >
       <aside class="debug-drawer" @click.stop>
         <div class="debug-header">
           <div class="debug-header-main">
@@ -776,11 +793,11 @@
             <!-- 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：详情返回按钮按来源回到调试或运行记录列表；代码来源：AI生成 -->
             <button v-if="drawerMode === 'detail'" class="debug-back-btn" :title="detailReturnMode === 'history' ? t('difyWorkflow.backToHistory') : t('difyWorkflow.backToDebug')" @click="drawerMode = detailReturnMode">←</button>
             <div>
-              <div class="debug-title">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailTitle') : drawerMode === 'history' ? t('difyWorkflow.runHistoryTitle') : t('difyWorkflow.debugTitle') }}</div>
-              <div class="debug-hint">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailHint') : drawerMode === 'history' ? t('difyWorkflow.runHistoryHint') : t('difyWorkflow.debugHint') }}</div>
+              <div class="debug-title">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailTitle') : drawerMode === 'history' ? t('difyWorkflow.runHistoryTitle') : drawerMode === 'versions' ? t('difyWorkflow.versionHistory') : t('difyWorkflow.debugTitle') }}</div>
+              <div class="debug-hint">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailHint') : drawerMode === 'history' ? t('difyWorkflow.runHistoryHint') : drawerMode === 'versions' ? t('difyWorkflow.versionHistoryHint') : t('difyWorkflow.debugHint') }}</div>
             </div>
           </div>
-          <button class="btn-ghost" @click="debugOpen = false">✕</button>
+          <button class="btn-ghost" @click="closeDebugDrawer()">✕</button>
         </div>
         <template v-if="drawerMode === 'chat'">
           <div class="debug-chat">
@@ -888,6 +905,51 @@
               :total="historyTotal"
               :sizes="[15, 20, 30, 50, 100]"
               @change="void loadHistoryRuns()"
+            />
+          </div>
+        </template>
+
+        <!-- 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史抽屉，倒序分页展示发布版本并支持查看/应用/导出；代码来源：AI生成 -->
+        <template v-else-if="drawerMode === 'versions'">
+          <div class="version-toolbar">
+            <span class="version-hint">{{ viewingRevision ? t('difyWorkflow.versionViewing', { v: `v${viewingRevision.revision}` }) : t('difyWorkflow.versionHistoryHint') }}</span>
+            <button v-if="viewingRevision" class="btn-ghost" @click="backToDraft()">{{ t('difyWorkflow.versionBackToDraft') }}</button>
+          </div>
+          <div class="version-list">
+            <div v-if="revisionLoading" class="diag-empty">{{ t('difyWorkflow.historyLoading') }}</div>
+            <div v-else-if="!revisionRows.length" class="diag-empty">{{ t('difyWorkflow.versionEmpty') }}</div>
+            <div
+              v-for="row in revisionRows"
+              :key="row.revisionId"
+              class="version-row"
+              :class="{ 'version-row--viewing': viewingRevision?.revisionId === row.revisionId }"
+              @click="viewRevision(row)"
+            >
+              <div class="version-row-main">
+                <span class="version-tag">v{{ row.revision }}</span>
+                <span v-if="row.current" class="version-current">{{ t('difyWorkflow.versionCurrent') }}</span>
+                <span class="version-time" :title="formatDateTime(row.publishTime)">{{ formatDateTime(row.publishTime) }}</span>
+              </div>
+              <div class="version-row-sub">
+                <span class="version-publisher">{{ row.publishedBy ? `#${row.publishedBy}` : 'system' }}</span>
+                <span v-if="row.publishedNote" class="version-note" :title="row.publishedNote">{{ row.publishedNote }}</span>
+              </div>
+              <div class="version-more" @click.stop>
+                <button class="version-more-btn" :aria-label="t('difyWorkflow.moreActions')" @click.stop="toggleRevisionMenu(row.revisionId)">⋯</button>
+                <div v-if="revisionMenuId === row.revisionId" class="version-menu" @click.stop>
+                  <button @click.stop="applyRevision(row)">{{ t('difyWorkflow.versionApply') }}</button>
+                  <button @click.stop="exportRevisionDsl(row)">{{ t('difyWorkflow.versionExportDsl') }}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="version-pager">
+            <McPagination
+              v-model:page="revisionPage"
+              v-model:size="revisionSize"
+              :total="revisionTotal"
+              :sizes="[10, 20, 50, 100]"
+              @change="void loadRevisions()"
             />
           </div>
         </template>
@@ -1015,6 +1077,7 @@ import {
   type DifyNodeExecution,
   type DifyPublishedWorkflow,
   type DifyRunExecutionResponse,
+  type DifyWorkflowRevisionSummary,
   type DifyWorkflowRunSummary,
   type DifyWorkflowSummary,
 } from '@/api'
@@ -1087,9 +1150,18 @@ interface DebugMessageMeta {
 }
 const debugInputs = ref<Record<string, any>>({})
 const debugMessages = ref<Array<{ role: 'user' | 'assistant'; content: string; meta?: DebugMessageMeta }>>([])
-const drawerMode = ref<'chat' | 'history' | 'detail'>('chat')
+// 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：抽屉增加版本历史模式；代码来源：AI生成
+const drawerMode = ref<'chat' | 'history' | 'detail' | 'versions'>('chat')
 // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加运行记录抽屉状态与详情返回来源；代码来源：AI生成
 const detailReturnMode = ref<'chat' | 'history'>('chat')
+// 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史列表分页、查看与操作状态；代码来源：AI生成
+const revisionRows = ref<DifyWorkflowRevisionSummary[]>([])
+const revisionPage = ref(1)
+const revisionSize = ref(10)
+const revisionTotal = ref(0)
+const revisionLoading = ref(false)
+const revisionMenuId = ref<number | null>(null)
+const viewingRevision = ref<(DifyWorkflowRevisionSummary & { graphJson: string }) | null>(null)
 const historyWorkflow = ref<DifyWorkflowSummary | null>(null)
 const historyRuns = ref<DifyWorkflowRunSummary[]>([])
 // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录分页状态，默认每页 15 条、最多 100 条；代码来源：AI生成
@@ -1197,7 +1269,8 @@ const groupedVariables = computed<VariableGroup[]>(() => {
     environment: t('difyWorkflow.environment'),
     conversation: t('difyWorkflow.conversation'),
   }
-  listVariableOptions(draftJson.value, selectedNodeId.value ?? undefined).forEach((opt) => {
+  // 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：历史版本查看时变量列表取自该版本图，保持与节点属性一致；代码来源：AI生成
+  listVariableOptions(viewingRevision.value?.graphJson ?? draftJson.value, selectedNodeId.value ?? undefined).forEach((opt) => {
     if (!groups.has(opt.group)) groups.set(opt.group, { key: opt.group, label: labels[opt.group] ?? opt.group, options: [] })
     groups.get(opt.group)!.options.push(opt)
   })
@@ -1840,6 +1913,8 @@ async function select(id: number) {
     openMenuId.value = null
     canvasMenu.value = null
     selectorMenuIndex.value = null
+    // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：切换工作流时退出历史版本查看态；代码来源：AI生成
+    viewingRevision.value = null
     view.value = 'editor'
     void loadPublished(id)
   } catch {
@@ -1866,6 +1941,8 @@ function backToList() {
   openMenuId.value = null
   canvasMenu.value = null
   selectorMenuIndex.value = null
+  // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：返回列表时退出历史版本查看态；代码来源：AI生成
+  viewingRevision.value = null
 }
 
 function toggleMenu(id: number) {
@@ -1883,9 +1960,13 @@ function closeMenus() {
   conditionMenu.value = null
   // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：关闭菜单时同步关闭 MCP 入参变量菜单；代码来源：AI生成
   mcpArgMenuIndex.value = null
+  // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：关闭菜单时同步关闭版本更多操作菜单；代码来源：AI生成
+  revisionMenuId.value = null
 }
 
+// 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：历史版本只读，统一禁用画布右键菜单避免误改草稿；代码来源：AI生成
 function onPaneContextMenu(event: MouseEvent) {
+  if (viewingRevision.value) return
   event.preventDefault()
   // 节点/连线上的右键由各自处理器负责，避免冒泡到画布后被“添加节点”菜单覆盖。
   const target = event.target as HTMLElement | null
@@ -1901,6 +1982,7 @@ function onPaneContextMenu(event: MouseEvent) {
 }
 
 function onEdgeContextMenu({ event, edge }: any) {
+  if (viewingRevision.value) return
   event.preventDefault()
   event.stopPropagation?.()
   openMenuId.value = null
@@ -1913,6 +1995,7 @@ function onEdgeContextMenu({ event, edge }: any) {
 }
 
 function onNodeContextMenu({ event, node }: any) {
+  if (viewingRevision.value) return
   event.preventDefault()
   event.stopPropagation?.()
   openMenuId.value = null
@@ -2185,6 +2268,8 @@ const historyFilterOptions = computed(() => [
 // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录入口改由画布顶部传入当前工作流，并重置为近7天；代码来源：AI生成
 function openRunHistory(wf: DifyWorkflowSummary | null) {
   if (!wf) return
+  // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：切换到运行记录时先退出历史版本查看态；代码来源：AI生成
+  if (viewingRevision.value) backToDraft()
   openMenuId.value = null
   historyWorkflow.value = wf
   historyFilter.value = 'ALL'
@@ -2259,6 +2344,120 @@ async function openHistoryRunDetail(runId: number) {
   } finally {
     historyLoading.value = false
   }
+}
+
+// 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史抽屉的查询、查看、应用与导出逻辑；代码来源：AI生成
+function openVersionHistory() {
+  if (!selected.value || busy.value) return
+  // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：重新打开版本历史时先退出上一轮查看态；代码来源：AI生成
+  if (viewingRevision.value) backToDraft()
+  revisionPage.value = 1
+  revisionRows.value = []
+  revisionMenuId.value = null
+  drawerMode.value = 'versions'
+  debugOpen.value = true
+  void loadRevisions()
+}
+
+async function loadRevisions() {
+  if (!selected.value) return
+  revisionLoading.value = true
+  try {
+    const res = await difyWorkflowApi.listRevisions(selected.value.id, {
+      page: revisionPage.value,
+      size: revisionSize.value,
+    })
+    revisionRows.value = res.data?.records ?? []
+    revisionTotal.value = Number(res.data?.total ?? 0)
+  } catch {
+    revisionRows.value = []
+    revisionTotal.value = 0
+    notify(t('difyWorkflow.versionLoadFailed'))
+  } finally {
+    revisionLoading.value = false
+  }
+}
+
+function toggleRevisionMenu(revisionId: number) {
+  revisionMenuId.value = revisionMenuId.value === revisionId ? null : revisionId
+}
+
+async function viewRevision(row: DifyWorkflowRevisionSummary) {
+  revisionMenuId.value = null
+  try {
+    const res = await difyWorkflowApi.getRevision(row.revisionId)
+    const graphJson = String(res.data?.graphJson ?? '{}')
+    viewingRevision.value = { ...row, graphJson }
+    selectedNodeId.value = null
+    // 历史版本只回显画布，不改写当前草稿；返回草稿时再按草稿重建。
+    const parsed = buildGraph(graphJson)
+    nodes.value = parsed.nodes
+    edges.value = parsed.edges
+  } catch {
+    notify(t('difyWorkflow.versionDetailFailed'))
+  }
+}
+
+function backToDraft() {
+  viewingRevision.value = null
+  const parsed = buildGraph(draftJson.value)
+  nodes.value = parsed.nodes
+  edges.value = parsed.edges
+}
+
+async function applyRevision(row: DifyWorkflowRevisionSummary) {
+  revisionMenuId.value = null
+  const confirmed = await mcConfirm({
+    title: t('difyWorkflow.versionApply'),
+    message: t('difyWorkflow.versionApplyConfirm', { v: `v${row.revision}` }),
+  })
+  if (!confirmed) return
+  busy.value = true
+  try {
+    const graphJson = viewingRevision.value?.revisionId === row.revisionId
+      ? viewingRevision.value.graphJson
+      : String((await difyWorkflowApi.getRevision(row.revisionId)).data?.graphJson ?? '{}')
+    viewingRevision.value = null
+    const parsed = buildGraph(graphJson)
+    nodes.value = parsed.nodes
+    edges.value = parsed.edges
+    draftJson.value = graphJson
+    await persistDraft()
+    notify(t('difyWorkflow.versionApplySuccess'))
+    await reload()
+    closeDebugDrawer()
+  } catch {
+    notify(t('difyWorkflow.errors.saveFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function exportRevisionDsl(row: DifyWorkflowRevisionSummary) {
+  revisionMenuId.value = null
+  busy.value = true
+  try {
+    const res = await difyWorkflowApi.exportRevision(row.revisionId)
+    const yaml = String(res.data ?? '')
+    const blob = new Blob([yaml], { type: 'text/yaml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${selected.value?.name || 'dify-workflow'}-v${row.revision}.yml`
+    a.click()
+    URL.revokeObjectURL(url)
+    notify(t('difyWorkflow.exportSuccess'))
+  } catch {
+    notify(t('difyWorkflow.errors.exportFailed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+function closeDebugDrawer() {
+  if (viewingRevision.value) backToDraft()
+  revisionMenuId.value = null
+  debugOpen.value = false
 }
 
 async function openDebug() {
@@ -2753,7 +2952,9 @@ function applyNodeMeta() {
   draftJson.value = graphToJson(nodes.value, edges.value, draftJson.value)
 }
 
+// 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：历史版本节点属性只读，禁止打开变量编辑弹框；代码来源：AI生成
 function openAddVariable() {
+  if (viewingRevision.value) return
   editingVariableIndex.value = null
   variableTargetNodeId.value = selectedNodeId.value
   variableForm.value = { label: '', variable: '', type: 'string', required: true }
@@ -2761,6 +2962,7 @@ function openAddVariable() {
 }
 
 function openEditVariable(index: number) {
+  if (viewingRevision.value) return
   const variable = startVariables.value[index]
   if (!variable) return
   editingVariableIndex.value = index
@@ -3435,6 +3637,11 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .child-node-option:hover { border-color: var(--mc-primary); background: var(--mc-primary-bg); }
 .child-node-icon { flex: none; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: var(--mc-primary-bg); color: var(--mc-primary); font-size: 10px; font-weight: 700; }
 .debug-backdrop { position: fixed; inset: 0; z-index: 2200; background: rgba(0,0,0,.28); display: flex; justify-content: flex-end; }
+/* 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：版本历史抽屉悬浮在左侧，右侧属性面板保持可见可操作；代码来源：AI生成 */
+.debug-backdrop--floating { justify-content: flex-start; align-items: stretch; padding: 16px; background: transparent; pointer-events: none; }
+.debug-backdrop--floating .debug-drawer { width: min(420px, 42vw); pointer-events: auto; border: 1px solid var(--mc-border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+.inspector-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.dify-inspector--readonly { opacity: .92; }
 /* 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：调试与运行记录抽屉加宽，便于查看运行详情；代码来源：AI生成 */
 .debug-drawer { width: min(720px, 94vw); height: 100%; display: flex; flex-direction: column; background: var(--mc-bg-elevated); box-shadow: -8px 0 32px rgba(0,0,0,.18); }
 .debug-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px; border-bottom: 1px solid var(--mc-border-light); }
@@ -3516,5 +3723,27 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .history-status.error { background: rgba(239,68,68,.12); color: #ef4444; }
 .history-mode { background: var(--mc-bg-muted); color: var(--mc-text-secondary); }
 .history-mode--debug { background: rgba(59,130,246,.12); color: #3b82f6; }
+/* 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史列表、操作菜单与画布查看态提示样式；代码来源：AI生成 */
+.version-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--mc-border-light); }
+.version-hint { font-size: 11px; color: var(--mc-text-tertiary); line-height: 1.5; }
+.version-list { flex: 1; overflow: auto; padding: 8px 12px; }
+.version-row { position: relative; display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 10px 40px 10px 10px; margin-bottom: 8px; border: 1px solid var(--mc-border-light); border-radius: 8px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; text-align: left; font-family: inherit; }
+.version-row:hover { border-color: var(--mc-primary); background: var(--mc-primary-bg); }
+.version-row--viewing, .version-row--viewing:hover { border-color: var(--mc-primary); background: var(--mc-primary-bg); box-shadow: inset 3px 0 0 var(--mc-primary); }
+.version-row-main { display: flex; align-items: center; gap: 8px; }
+.version-tag { flex: none; font-size: 13px; font-weight: 700; color: var(--mc-primary); }
+.version-current { flex: none; padding: 2px 7px; border-radius: 999px; background: var(--mc-primary-bg); color: var(--mc-primary); font-size: 10px; }
+.version-time { margin-left: auto; font-size: 11px; color: var(--mc-text-tertiary); font-variant-numeric: tabular-nums; }
+.version-row-sub { display: flex; gap: 8px; font-size: 11px; color: var(--mc-text-tertiary); }
+.version-publisher { flex: none; }
+.version-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.version-more { position: absolute; right: 8px; top: 8px; }
+.version-more-btn { width: 24px; height: 24px; padding: 0; border: 1px solid var(--mc-border-light); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-tertiary); cursor: pointer; font-size: 14px; line-height: 1; }
+.version-more-btn:hover { color: var(--mc-primary); border-color: var(--mc-primary); }
+.version-menu { position: absolute; right: 0; top: 28px; z-index: 30; min-width: 110px; padding: 4px; border: 1px solid var(--mc-border-light); border-radius: 8px; background: var(--mc-bg-elevated); box-shadow: 0 8px 24px rgba(0,0,0,.16); }
+.version-menu button { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--mc-text-primary); font-size: 12px; cursor: pointer; }
+.version-menu button:hover { background: var(--mc-bg-muted); color: var(--mc-primary); }
+.version-pager { display: flex; justify-content: center; flex: none; padding: 8px 12px 12px; border-top: 1px solid var(--mc-border-light); }
+.version-view-banner { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 10px; padding: 6px 12px; border: 1px solid var(--mc-primary); border-radius: 999px; background: var(--mc-bg-elevated); box-shadow: var(--mc-shadow-soft); color: var(--mc-primary); font-size: 12px; white-space: nowrap; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 16px; border-radius: 6px; z-index: 3000; }
 </style>

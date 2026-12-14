@@ -26,6 +26,7 @@ import vip.mate.workflow.dify.api.dto.DifyPublishResult;
 import vip.mate.workflow.dify.api.dto.DifyPublishedWorkflow;
 import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowRunSummary;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowRevisionSummary;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
@@ -49,6 +50,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -312,6 +314,48 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         if (revision == null || revision.getWorkflowId() == null || revision.getWorkflowId() != id) return null;
         return new DifyPublishedWorkflow(revision.getRevision(), revision.getGraphJson(),
                 revision.getPublishedBy(), workflow.getPublishTime());
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：实现版本历史分页列表，按版本号倒序并标记当前线上版本；代码来源：AI生成
+    @Override
+    public IPage<DifyWorkflowRevisionSummary> listRevisions(long workspaceId, long workflowId, int page, int size) {
+        DifyWorkflowEntity workflow = requireWorkflow(workspaceId, workflowId);
+        Page<DifyWorkflowRevisionEntity> pageable = new Page<>(Math.max(1, page), Math.max(1, Math.min(size, 100)));
+        IPage<DifyWorkflowRevisionEntity> result = revisionMapper.selectPage(pageable,
+                new LambdaQueryWrapper<DifyWorkflowRevisionEntity>()
+                        .eq(DifyWorkflowRevisionEntity::getWorkflowId, workflowId)
+                        .orderByDesc(DifyWorkflowRevisionEntity::getRevision));
+        return result.convert(row -> new DifyWorkflowRevisionSummary(
+                row.getId(), row.getRevision(), row.getCreateTime(), row.getPublishedBy(),
+                row.getPublishedNote(), Objects.equals(row.getId(), workflow.getLatestRevisionId())));
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：实现版本详情图查询与按版本导出 DSL，均校验工作区归属；代码来源：AI生成
+    @Override
+    public String getRevisionGraph(long workspaceId, long revisionId) {
+        return requireRevision(workspaceId, revisionId).getGraphJson();
+    }
+
+    @Override
+    public String exportRevision(long workspaceId, long revisionId) {
+        String graphJson = requireRevision(workspaceId, revisionId).getGraphJson();
+        if (graphJson == null || graphJson.isBlank()) {
+            throw new IllegalStateException("发布版本没有可导出的图: " + revisionId);
+        }
+        return difyDslExporter.export(graphJson);
+    }
+
+    private DifyWorkflowRevisionEntity requireRevision(long workspaceId, long revisionId) {
+        DifyWorkflowRevisionEntity revision = revisionMapper.selectById(revisionId);
+        if (revision == null || revision.getWorkflowId() == null) {
+            throw new IllegalArgumentException("Dify 发布版本不存在: " + revisionId);
+        }
+        DifyWorkflowEntity workflow = workflowMapper.selectById(revision.getWorkflowId());
+        if (workflow == null || workflow.getWorkspaceId() == null || workflow.getWorkspaceId() != workspaceId
+                || (workflow.getDeleted() != null && workflow.getDeleted() != 0)) {
+            throw new IllegalArgumentException("Dify 发布版本不存在: " + revisionId);
+        }
+        return revision;
     }
 
     private int nextRevisionNumber(long workflowId) {

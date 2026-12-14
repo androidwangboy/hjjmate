@@ -12,6 +12,7 @@ import vip.mate.workflow.dify.api.dto.DifyPublishResult;
 import vip.mate.workflow.dify.api.dto.DifyPublishedWorkflow;
 import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowRunSummary;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowRevisionSummary;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
@@ -63,6 +64,16 @@ public interface DifyWorkflowService {
 
     /** 查询当前生效的发布快照；从未发布时返回 null。 */
     DifyPublishedWorkflow getPublished(long workspaceId, long id);
+
+    // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：增加发布版本历史分页、详情图与按版本导出 DSL 方法；代码来源：AI生成
+    /** 发布版本历史，按版本号倒序分页。 */
+    IPage<DifyWorkflowRevisionSummary> listRevisions(long workspaceId, long workflowId, int page, int size);
+
+    /** 查询指定发布修订的图 JSON，用于画布回显；校验工作区归属。 */
+    String getRevisionGraph(long workspaceId, long revisionId);
+
+    /** 按指定发布修订导出 DSL 0.6.0。 */
+    String exportRevision(long workspaceId, long revisionId);
 
     /** 按归一化图导出 DSL 0.6.0。 */
     String exportWorkflow(long workspaceId, long id);

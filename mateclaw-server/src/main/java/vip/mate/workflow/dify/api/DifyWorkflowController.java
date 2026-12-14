@@ -34,6 +34,7 @@ import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowImportRequest;
 import vip.mate.workflow.dify.api.dto.DifyRunExecutionResponse;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowRunSummary;
+import vip.mate.workflow.dify.api.dto.DifyWorkflowRevisionSummary;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowRunRequest;
 import vip.mate.workflow.dify.dto.DifyImportResult;
 import vip.mate.workflow.dify.model.DifyModelMappingEntity;
@@ -146,6 +147,38 @@ public class DifyWorkflowController {
     public R<DifyPublishedWorkflow> published(@RequestHeader("X-Workspace-Id") long workspaceId,
                                               @PathVariable long id) {
         return R.ok(workflowService.getPublished(workspaceId, id));
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：增加版本历史分页、版本详情图与按版本导出 DSL 端点；代码来源：AI生成
+    @Operation(summary = "List published revisions (paginated, newest first)")
+    @GetMapping("/{id}/revisions")
+    public R<Map<String, Object>> listRevisions(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                                @PathVariable long id,
+                                                @RequestParam(defaultValue = "1") int page,
+                                                @RequestParam(defaultValue = "10") int size) {
+        IPage<DifyWorkflowRevisionSummary> result = workflowService.listRevisions(workspaceId, id, page, size);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("records", result.getRecords());
+        data.put("total", result.getTotal());
+        data.put("page", result.getCurrent());
+        data.put("size", result.getSize());
+        return R.ok(data);
+    }
+
+    @Operation(summary = "Get a published revision graph")
+    @GetMapping("/revisions/{revisionId}")
+    public R<Map<String, Object>> getRevision(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                              @PathVariable long revisionId) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("graphJson", workflowService.getRevisionGraph(workspaceId, revisionId));
+        return R.ok(data);
+    }
+
+    @Operation(summary = "Export a published revision as Dify DSL 0.6.0")
+    @PostMapping("/revisions/{revisionId}/export")
+    public R<String> exportRevision(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                    @PathVariable long revisionId) {
+        return R.ok(workflowService.exportRevision(workspaceId, revisionId));
     }
 
     // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加工作流运行记录查询端点；代码来源：AI生成

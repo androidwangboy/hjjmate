@@ -1854,6 +1854,23 @@ export interface DifyWorkflowRunPage {
   size: number
 }
 
+// 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：发布版本历史摘要与分页结果类型；代码来源：AI生成
+export interface DifyWorkflowRevisionSummary {
+  revisionId: number
+  revision: number
+  publishTime?: string | null
+  publishedBy?: number | null
+  publishedNote?: string | null
+  current?: boolean | null
+}
+
+export interface DifyWorkflowRevisionPage {
+  records: DifyWorkflowRevisionSummary[]
+  total: number
+  page: number
+  size: number
+}
+
 /** Dify 通道独立于现有 workflowApi；两者不共用表、不改彼此行为。 */
 // 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：增加创建、复制、删除、覆盖导入与元数据更新接口；代码来源：AI生成
 export const difyWorkflowApi = {
@@ -1888,6 +1905,13 @@ export const difyWorkflowApi = {
   listRuns: (id: number, params?: { runType?: string; startDate?: string; endDate?: string; page?: number; size?: number }) =>
     http.get<DifyWorkflowRunPage>(`/dify/workflows/${id}/runs`, { params }),
   getRun: (runId: number) => http.get<DifyRunExecutionResponse>(`/dify/workflows/runs/${runId}`),
+  // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：增加版本历史分页、版本详情图与按版本导出 DSL 接口；代码来源：AI生成
+  listRevisions: (id: number, params?: { page?: number; size?: number }) =>
+    http.get<DifyWorkflowRevisionPage>(`/dify/workflows/${id}/revisions`, { params }),
+  getRevision: (revisionId: number) =>
+    http.get<{ graphJson: string }>(`/dify/workflows/revisions/${revisionId}`),
+  exportRevision: (revisionId: number) =>
+    http.post<string>(`/dify/workflows/revisions/${revisionId}/export`),
   exportDsl: (id: number) => http.post<string>(`/dify/workflows/${id}/export`),
   listModelMappings: () => http.get<DifyModelMapping[]>('/dify/workflows/model-mappings'),
   upsertModelMapping: (data: Omit<DifyModelMapping, 'id' | 'workspaceId'>) =>
