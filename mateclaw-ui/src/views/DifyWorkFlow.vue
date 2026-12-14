@@ -521,7 +521,20 @@
                 <div v-else-if="field.type === 'conditions'" class="condition-editor">
                   <div class="field"><span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span></div>
                   <div v-for="(c, ci) in conditionCases(field)" :key="c.id ?? ci" class="condition-case">
-                    <div class="condition-case-title">{{ c.case_id || `${t('difyWorkflow.fields.cases')} ${ci + 1}` }}</div>
+                    <!-- 修改人:祝奔；时间：2026-12-14T07:52:13.714Z；修改原因/内容：分支标题展示并可切换多条件的 AND/OR 组合方式；代码来源：AI生成 -->
+                    <div class="condition-case-title">
+                      <span>{{ c.case_id || `${t('difyWorkflow.fields.cases')} ${ci + 1}` }}</span>
+                      <select
+                        class="condition-logic-select"
+                        :value="caseLogicValue(c)"
+                        :title="t('difyWorkflow.fields.logicalOperator')"
+                        @click.stop
+                        @change="updateCaseOperator(field, Number(ci), $event)"
+                      >
+                        <option value="and">{{ t('difyWorkflow.fields.opAnd') }}</option>
+                        <option value="or">{{ t('difyWorkflow.fields.opOr') }}</option>
+                      </select>
+                    </div>
                     <div v-for="(cond, idx) in (c.conditions ?? [])" :key="cond.id ?? idx" class="condition-row">
                       <div class="selector-combo">
                         <input
@@ -590,7 +603,8 @@
                           @click.stop
                         />
                       </div>
-                      <button class="row-delete" :title="t('difyWorkflow.fields.deleteCondition')" @click="deleteCondition(field, Number(ci), Number(idx))">✕</button>
+                      <!-- 修改人:祝奔；时间：2026-12-14T07:46:12.379Z；修改原因/内容：最后一个条件的删除按钮提示改为删除整个分支；代码来源：AI生成 -->
+                      <button class="row-delete" :title="(c.conditions ?? []).length <= 1 ? t('difyWorkflow.fields.deleteCase') : t('difyWorkflow.fields.deleteCondition')" @click="deleteCondition(field, Number(ci), Number(idx))">✕</button>
                     </div>
                     <button class="link-btn" @click="addCondition(field, Number(ci))">+ {{ t('difyWorkflow.fields.addCondition') }}</button>
                   </div>
@@ -1377,6 +1391,20 @@ function conditionCases(field: NodeField): Array<Record<string, any>> {
   return Array.isArray(cases) ? cases.map((c) => ({ ...c })) : []
 }
 
+// 修改人:祝奔；时间：2026-12-14T07:52:13.714Z；修改原因/内容：读取与写入分支内多条件的 AND/OR 组合方式，缺省按 AND；代码来源：AI生成
+function caseLogicValue(caseNode: Record<string, any>): 'and' | 'or' {
+  return String(caseNode?.logical_operator ?? 'and').toLowerCase() === 'or' ? 'or' : 'and'
+}
+
+function updateCaseOperator(field: NodeField, caseIndex: number, event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  const cases = conditionCases(field)
+  const target = cases[caseIndex]
+  if (!target) return
+  cases[caseIndex] = { ...target, logical_operator: value === 'or' ? 'or' : 'and' }
+  saveConditionCases(field, cases)
+}
+
 function saveConditionCases(field: NodeField, cases: Array<Record<string, any>>) {
   const data = { ...rawNodeData() }
   setByPath(data, field.path, cases)
@@ -1400,11 +1428,29 @@ function addCondition(field: NodeField, caseIndex: number) {
   saveConditionCases(field, cases)
 }
 
+// 修改人:祝奔；时间：2026-12-14T07:46:12.379Z；修改原因/内容：删除最后一个条件时连同整个条件分支一起删除，并清理该分支的连线；代码来源：AI生成
 function deleteCondition(field: NodeField, caseIndex: number, condIndex: number) {
   const cases = conditionCases(field)
-  const conditions = Array.isArray(cases[caseIndex]?.conditions) ? [...cases[caseIndex].conditions] : []
+  const target = cases[caseIndex]
+  if (!target) return
+  const conditions = Array.isArray(target.conditions) ? [...target.conditions] : []
+  // 最后一个条件被删除时，分支已无条件可判断，直接移除整个 case。
+  if (conditions.length <= 1) {
+    const caseId = String(target.case_id ?? target.id ?? '')
+    const nodeId = selectedNodeId.value
+    // 分支句柄由 case_id 生成，删除 case 后同步移除该句柄上的连线，避免悬空边。
+    const edgeIds = nodeId && caseId
+      ? edges.value
+        .filter((e: any) => String(e.source) === String(nodeId) && String(e.sourceHandle ?? '') === caseId)
+        .map((e: any) => String(e.id))
+      : []
+    cases.splice(caseIndex, 1)
+    saveConditionCases(field, cases)
+    edgeIds.forEach((id) => { draftJson.value = deleteEdgeFromGraph(draftJson.value, id) })
+    return
+  }
   conditions.splice(condIndex, 1)
-  cases[caseIndex] = { ...cases[caseIndex], conditions }
+  cases[caseIndex] = { ...target, conditions }
   saveConditionCases(field, cases)
 }
 
@@ -3120,7 +3166,9 @@ onMounted(async () => {
 .prompt-insert .selector-menu { left: auto; right: 0; width: 240px; }
 .condition-editor { padding: 0 12px 6px; }
 .condition-case { margin-bottom: 10px; padding: 8px; border: 1px solid var(--mc-border-light); border-radius: 8px; }
-.condition-case-title { font-size: 11px; font-weight: 600; color: var(--mc-text-secondary); margin-bottom: 6px; }
+/* 修改人:祝奔；时间：2026-12-14T07:52:13.714Z；修改原因/内容：分支 AND/OR 组合选择器样式；代码来源：AI生成 */
+.condition-case-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; font-weight: 600; color: var(--mc-text-secondary); margin-bottom: 6px; }
+.condition-logic-select { flex: none; padding: 2px 4px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-secondary); font-family: inherit; font-size: 10px; font-weight: 400; cursor: pointer; }
 .condition-row { display: grid; grid-template-columns: 1fr 110px 1fr 20px; gap: 4px; align-items: start; margin-bottom: 6px; }
 .condition-row input, .condition-row select { min-width: 0; padding: 6px; border: 1px solid var(--mc-border); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: inherit; font-size: 11px; }
 .condition-row .row-delete { grid-column: 4; align-self: center; }

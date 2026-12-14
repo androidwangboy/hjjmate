@@ -86,6 +86,40 @@ class DifyGenericNodesTest {
         assertTrue(result.outputs().path("result").asBoolean());
     }
 
+    // 修改人:祝奔；时间：2026-12-14T07:52:13.714Z；修改原因/内容：覆盖单个分支内多条件 AND/OR 组合及缺省按 AND 的行为；代码来源：AI生成
+    @Test
+    void ifElseCaseSupportsAndOrLogicalOperator() throws Exception {
+        pool.add("start.a", "yes");
+        pool.add("start.b", "no");
+
+        DifyNodeResult andResult = run(new vip.mate.workflow.dify.runtime.nodes.IfElseNode(), """
+                {"cases":[{"case_id":"and-case","logical_operator":"and","conditions":[
+                  {"variable_selector":["start","a"],"comparison_operator":"is","value":"yes"},
+                  {"variable_selector":["start","b"],"comparison_operator":"is","value":"yes"}
+                ]}]}
+                """);
+        assertEquals("false", andResult.selectedHandle());
+        assertFalse(andResult.outputs().path("result").asBoolean());
+
+        DifyNodeResult orResult = run(new vip.mate.workflow.dify.runtime.nodes.IfElseNode(), """
+                {"cases":[{"case_id":"or-case","logical_operator":"or","conditions":[
+                  {"variable_selector":["start","a"],"comparison_operator":"is","value":"no"},
+                  {"variable_selector":["start","b"],"comparison_operator":"is","value":"no"}
+                ]}]}
+                """);
+        assertEquals("or-case", orResult.selectedHandle());
+        assertTrue(orResult.outputs().path("result").asBoolean());
+
+        DifyNodeResult defaultResult = run(new vip.mate.workflow.dify.runtime.nodes.IfElseNode(), """
+                {"cases":[{"case_id":"default-case","conditions":[
+                  {"variable_selector":["start","a"],"comparison_operator":"is","value":"yes"},
+                  {"variable_selector":["start","b"],"comparison_operator":"is","value":"yes"}
+                ]}]}
+                """);
+        assertEquals("false", defaultResult.selectedHandle());
+        assertFalse(defaultResult.outputs().path("result").asBoolean());
+    }
+
     @Test
     void ifElseLegacyConditionsUseTrueFalseHandles() throws Exception {
         pool.add("start.count", 2);

@@ -5101,8 +5101,14 @@ export default {
       constant: 'Constant',
       variable: 'Variable',
       conditionOperator: 'Operator',
+      // 修改人:祝奔；时间：2026-12-14T07:52:13.714Z；修改原因/内容：分支内多条件 AND/OR 组合方式文案；代码来源：AI生成
+      logicalOperator: 'Condition logic',
+      opAnd: 'AND (all)',
+      opOr: 'OR (any)',
       addCondition: 'Add condition',
       deleteCondition: 'Delete condition',
+      // 修改人:祝奔；时间：2026-12-14T07:46:12.379Z；修改原因/内容：删除最后一个条件时删除整个分支的提示文案；代码来源：AI生成
+      deleteCase: 'Delete branch',
       addCase: 'Add branch',
       opEqual: 'Equal',
       opNotEqual: 'Not equal',
