@@ -4,17 +4,22 @@ package vip.mate.workflow.dify.runtime.nodes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.extern.slf4j.Slf4j;
 import vip.mate.workflow.dify.runtime.DifyLlmPort;
 import vip.mate.workflow.dify.service.DifyModelMappingPort;
 import vip.mate.workflow.dify.runtime.DifyNodeContext;
 import vip.mate.workflow.dify.runtime.DifyNodeExecutionType;
 import vip.mate.workflow.dify.runtime.DifyNodeResult;
 import vip.mate.workflow.dify.runtime.ObjectMapperHolder;
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：引入事件回调，LLM 节点在流式运行时逐块广播正文；代码来源：AI生成
+import vip.mate.workflow.dify.stream.DifyNodeEventSink;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+@Slf4j
 /** llm 节点：渲染 prompt_template，调用工作区模型，支持结构化 JSON 输出。 */
 public class LlmNode extends AbstractLlmNode {
 
@@ -48,9 +53,25 @@ public class LlmNode extends AbstractLlmNode {
 
         String answer;
         try {
-            answer = llmPort.chat(resolved.get().providerId(), resolved.get().modelId(),
-                    messages, completionParams(context));
+            // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：有事件回调时走 ChatModel.stream 逐块广播，同步路径仍用聚合调用；代码来源：AI生成
+            if (context.sink() == null || context.sink() == DifyNodeEventSink.NOOP) {
+                answer = llmPort.chat(resolved.get().providerId(), resolved.get().modelId(),
+                        messages, completionParams(context));
+            } else {
+                StringBuilder streamed = new StringBuilder();
+                llmPort.chatStream(resolved.get().providerId(), resolved.get().modelId(),
+                                messages, completionParams(context))
+                        .doOnNext(chunk -> {
+                            if (chunk != null && !chunk.isEmpty()) {
+                                streamed.append(chunk);
+                                context.sink().contentDelta(context.nodeId(), chunk);
+                            }
+                        })
+                        .blockLast(Duration.ofMinutes(10));
+                answer = streamed.toString();
+            }
         } catch (Exception e) {
+            log.error("模型调用失败：", e);
             return DifyNodeResult.failed("模型调用失败: " + e.getMessage(), "ModelInvocationError");
         }
 

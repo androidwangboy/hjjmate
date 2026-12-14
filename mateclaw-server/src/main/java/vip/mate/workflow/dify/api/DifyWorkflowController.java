@@ -13,6 +13,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -23,6 +25,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import vip.mate.common.result.R;
 import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
 import vip.mate.workflow.dify.api.dto.DifyPublishRequest;
@@ -40,10 +44,15 @@ import vip.mate.workflow.dify.dto.DifyImportResult;
 import vip.mate.workflow.dify.model.DifyModelMappingEntity;
 import vip.mate.workflow.dify.model.DifyWorkflowEntity;
 import vip.mate.workflow.dify.service.DifyWorkflowService;
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：引入 SSE 注册表与事件名，新增工作流流式运行端点；代码来源：AI生成
+import vip.mate.workflow.dify.stream.DifyRunStreamRegistry;
+import vip.mate.workflow.dify.stream.DifyStreamEventNames;
 import vip.mate.workspace.core.annotation.RequireWorkspaceRole;
 
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.List;
 import java.util.Map;
 
@@ -58,6 +67,9 @@ public class DifyWorkflowController {
     private static final R<?> NOT_IMPLEMENTED = R.fail(501, "该端点将在后续步骤实现");
 
     private final DifyWorkflowService workflowService;
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：注入流式运行注册表，并参照 ChatController 使用虚拟线程执行图；代码来源：AI生成
+    private final DifyRunStreamRegistry streamRegistry;
+    private final ExecutorService sseExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     @Operation(summary = "List Dify workflows in the workspace")
     @GetMapping
@@ -223,6 +235,88 @@ public class DifyWorkflowController {
                 request == null ? new DifyWorkflowRunRequest() : request));
     }
 
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：新增流式调试端点，短事务建运行行后立即返回 SSE，图执行派发到虚拟线程并广播节点/正文事件；代码来源：AI生成
+    @Operation(summary = "Debug a Dify workflow draft with SSE streaming")
+    @PostMapping(value = "/{id}/debug-runs/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter debugRunStream(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                     @PathVariable long id,
+                                     @RequestBody(required = false) DifyWorkflowRunRequest request,
+                                     Authentication auth) {
+        return streamRun(workspaceId, id, request, auth, true);
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：对称新增正式发布版本的流式运行端点；代码来源：AI生成
+    @Operation(summary = "Run a published Dify workflow with SSE streaming")
+    @PostMapping(value = "/{id}/runs/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter runStream(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                @PathVariable long id,
+                                @RequestBody(required = false) DifyWorkflowRunRequest request,
+                                Authentication auth) {
+        return streamRun(workspaceId, id, request, auth, false);
+    }
+
+    private SseEmitter streamRun(long workspaceId, long id, DifyWorkflowRunRequest request,
+                                 Authentication auth, boolean debug) {
+        DifyWorkflowRunRequest payload = request == null ? new DifyWorkflowRunRequest() : request;
+        String username = auth == null ? null : auth.getName();
+        // 请求线程上解析 baseUrl，异步线程中 ServletUriComponentsBuilder 已无请求上下文
+        String baseUrl = resolveRequestBaseUrl();
+
+        DifyRunExecutionResponse prepared = debug
+                ? workflowService.prepareDebugRun(workspaceId, id, payload)
+                : workflowService.prepareRun(workspaceId, id, payload);
+        long runId = prepared.runId();
+        String mode = debug ? "debug" : "published";
+        SseEmitter emitter = streamRegistry.register(runId, id, mode);
+        Map<String, Object> started = new LinkedHashMap<>();
+        started.put("runId", runId);
+        started.put("workflowId", id);
+        started.put("mode", mode);
+        streamRegistry.broadcast(runId, DifyStreamEventNames.STREAM_STARTED, started);
+
+        sseExecutor.execute(() -> {
+            try {
+                DifyRunExecutionResponse result = workflowService.executeStreamRun(
+                        workspaceId, runId, streamRegistry.sink(runId), username, baseUrl);
+                Map<String, Object> complete = new LinkedHashMap<>();
+                complete.put("runId", runId);
+                complete.put("status", result.state());
+                streamRegistry.broadcast(runId, DifyStreamEventNames.MESSAGE_COMPLETE, complete);
+
+                Map<String, Object> done = new LinkedHashMap<>();
+                done.put("runId", runId);
+                done.put("state", result.state());
+                done.put("outputJson", result.outputJson());
+                done.put("nodeExecutions", result.nodeExecutions());
+                done.put("elapsedMs", result.elapsedMs());
+                done.put("failedNodeId", result.failedNodeId());
+                done.put("errorMessage", result.errorMessage());
+                streamRegistry.broadcast(runId, DifyStreamEventNames.DONE, done);
+            } catch (Exception e) {
+                Map<String, Object> error = new LinkedHashMap<>();
+                error.put("runId", runId);
+                error.put("message", e.getMessage());
+                streamRegistry.broadcast(runId, DifyStreamEventNames.ERROR, error);
+            } finally {
+                streamRegistry.complete(runId);
+            }
+        });
+        return emitter;
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：新增停止信号端点，图引擎在波次边界协作式中止流式运行；代码来源：AI生成
+    @Operation(summary = "Request stop for a Dify workflow run")
+    @PostMapping("/runs/{runId}/stop")
+    public R<Map<String, Object>> stopRun(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                          @PathVariable long runId) {
+        workflowService.getRun(workspaceId, runId);
+        streamRegistry.requestStop(runId);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("runId", runId);
+        data.put("stopRequested", true);
+        return R.ok(data);
+    }
+
     @Operation(summary = "Get a Dify workflow run")
     @GetMapping("/runs/{runId}")
     public R<DifyRunExecutionResponse> getRun(@RequestHeader("X-Workspace-Id") long workspaceId,
@@ -270,5 +364,14 @@ public class DifyWorkflowController {
             @RequestHeader("X-Workspace-Id") long workspaceId,
             @RequestBody DifyModelMappingRequest request) {
         return R.ok(workflowService.upsertModelMapping(workspaceId, request));
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：在请求线程解析公共 baseUrl，供异步专家节点生成绝对下载链接；代码来源：AI生成
+    private String resolveRequestBaseUrl() {
+        try {
+            return ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

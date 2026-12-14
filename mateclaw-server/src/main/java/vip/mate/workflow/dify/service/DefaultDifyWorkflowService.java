@@ -20,7 +20,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
 import vip.mate.workflow.dify.api.dto.DifyPublishResult;
 import vip.mate.workflow.dify.api.dto.DifyPublishedWorkflow;
@@ -41,6 +43,8 @@ import vip.mate.workflow.dify.parser.DifyGraphValidator;
 import vip.mate.workflow.dify.repository.*;
 import vip.mate.workflow.dify.runtime.*;
 import vip.mate.workflow.dify.runtime.nodes.DifyNodeRegistries;
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：引入节点事件回调与短事务模板，支撑流式运行；代码来源：AI生成
+import vip.mate.workflow.dify.stream.DifyNodeEventSink;
 import vip.mate.workflow.runtime.PayloadStore;
 
 import java.time.Duration;
@@ -75,6 +79,15 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     private final DifyKnowledgeRetrievalPort knowledgeRetrievalPort;
     // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：注入 MCP 调用端口用于构建含 mcp 节点的运行时注册表；代码来源：AI生成
     private final DifyMcpPort mcpPort;
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：注入事务管理器，用短事务拆分运行准备与结果落盘，避免长事务挂在流式执行上；代码来源：AI生成
+    private final PlatformTransactionManager transactionManager;
+
+    private record PreparedRun(DifyWorkflowRunEntity run, DifyRunContext context) {
+    }
+
+    private TransactionTemplate transactionTemplate() {
+        return new TransactionTemplate(transactionManager);
+    }
 
     @Override
     public List<DifyWorkflowEntity> listByWorkspace(long workspaceId) {
@@ -477,62 +490,94 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     }
 
     // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：正式运行只取发布快照；调试运行取草稿，两者不再共用运行路径；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：去掉整体事务，准备阶段与执行落盘各自短事务，避免图执行期间长事务挂库；代码来源：AI生成
     @Override
-    @Transactional
     public DifyRunExecutionResponse startRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request) {
         return doStartRun(workspaceId, workflowId, request, false);
     }
 
     @Override
-    @Transactional
     public DifyRunExecutionResponse startDebugRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request) {
         return doStartRun(workspaceId, workflowId, request, true);
     }
 
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：准备逻辑抽为短事务，供同步运行与流式端点共用；代码来源：AI生成
+    @Override
+    public DifyRunExecutionResponse prepareRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request) {
+        return preparedResponse(prepareRunEntity(workspaceId, workflowId, request, false).run());
+    }
+
+    @Override
+    public DifyRunExecutionResponse prepareDebugRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request) {
+        return preparedResponse(prepareRunEntity(workspaceId, workflowId, request, true).run());
+    }
+
+    @Override
+    public DifyRunExecutionResponse executeStreamRun(long workspaceId, long runId, DifyNodeEventSink sink,
+                                                     String username, String baseUrl) {
+        DifyWorkflowRunEntity run = requireRun(workspaceId, runId);
+        DifyRunContext context = payloadStore.readJson(run.getInputRef(), DifyRunContext.class);
+        return execute(run, context, null, sink == null ? DifyNodeEventSink.NOOP : sink, username, baseUrl);
+    }
+
+    private DifyRunExecutionResponse preparedResponse(DifyWorkflowRunEntity run) {
+        return new DifyRunExecutionResponse(run.getId(), run.getState(), null, null, null, List.of(), 0L);
+    }
+
     private DifyRunExecutionResponse doStartRun(long workspaceId, long workflowId,
                                                 DifyWorkflowRunRequest request, boolean debug) {
-        DifyWorkflowEntity workflow = getById(workspaceId, workflowId);
-        if (workflow == null) {
-            throw new IllegalArgumentException("Dify 工作流不存在: " + workflowId);
-        }
-        Long revisionId = null;
-        String graphJson;
-        if (debug) {
-            graphJson = workflow.getDraftJson();
-        } else {
-            revisionId = workflow.getLatestRevisionId();
-            if (revisionId == null) {
-                throw new IllegalStateException("Dify 工作流尚未发布，无法正式运行: " + workflowId);
-            }
-            DifyWorkflowRevisionEntity revision = revisionMapper.selectById(revisionId);
-            if (revision == null || revision.getWorkflowId() == null || revision.getWorkflowId() != workflowId) {
-                throw new IllegalStateException("Dify 工作流发布版本不存在: " + revisionId);
-            }
-            graphJson = revision.getGraphJson();
-        }
-        if (graphJson == null || graphJson.isBlank()) {
-            throw new IllegalStateException("Dify 工作流没有可运行的图: " + workflowId);
-        }
+        PreparedRun prepared = prepareRunEntity(workspaceId, workflowId, request, debug);
+        return execute(prepared.run(), prepared.context(), null,
+                DifyNodeEventSink.NOOP, currentUsername(), null);
+    }
 
-        DifyWorkflowRunEntity run = new DifyWorkflowRunEntity();
-        run.setWorkflowId(workflowId);
-        run.setRevisionId(revisionId);
-        run.setRunType(debug ? "DEBUG" : "PUBLISHED");
-        // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：写入运行发起人，供运行记录列表展示；代码来源：AI生成
-        run.setCreatedBy(currentUsername());
-        run.setWorkspaceId(workspaceId);
-        run.setConversationId(request.getConversationId());
-        run.setState("RUNNING");
-        run.setMode(workflow.getMode());
-        run.setStartedAt(LocalDateTime.now());
-        run.setDeleted(0);
-        runMapper.insert(run);
+    private PreparedRun prepareRunEntity(long workspaceId, long workflowId,
+                                         DifyWorkflowRunRequest request, boolean debug) {
+        DifyWorkflowRunRequest payload = request == null ? new DifyWorkflowRunRequest() : request;
+        return transactionTemplate().execute(status -> {
+            DifyWorkflowEntity workflow = getById(workspaceId, workflowId);
+            if (workflow == null) {
+                throw new IllegalArgumentException("Dify 工作流不存在: " + workflowId);
+            }
+            Long revisionId = null;
+            String graphJson;
+            if (debug) {
+                graphJson = workflow.getDraftJson();
+            } else {
+                revisionId = workflow.getLatestRevisionId();
+                if (revisionId == null) {
+                    throw new IllegalStateException("Dify 工作流尚未发布，无法正式运行: " + workflowId);
+                }
+                DifyWorkflowRevisionEntity revision = revisionMapper.selectById(revisionId);
+                if (revision == null || revision.getWorkflowId() == null || revision.getWorkflowId() != workflowId) {
+                    throw new IllegalStateException("Dify 工作流发布版本不存在: " + revisionId);
+                }
+                graphJson = revision.getGraphJson();
+            }
+            if (graphJson == null || graphJson.isBlank()) {
+                throw new IllegalStateException("Dify 工作流没有可运行的图: " + workflowId);
+            }
 
-        // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：运行图固化进 PayloadStore，后续发布或改草稿不影响已开始的运行；代码来源：AI生成
-        DifyRunContext context = new DifyRunContext(graphJson, request.getInputsJson(), null);
-        run.setInputRef(payloadStore.storeJson(workspaceId, context));
-        runMapper.updateById(run);
-        return execute(run, context, null);
+            DifyWorkflowRunEntity run = new DifyWorkflowRunEntity();
+            run.setWorkflowId(workflowId);
+            run.setRevisionId(revisionId);
+            run.setRunType(debug ? "DEBUG" : "PUBLISHED");
+            // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：写入运行发起人，供运行记录列表展示；代码来源：AI生成
+            run.setCreatedBy(currentUsername());
+            run.setWorkspaceId(workspaceId);
+            run.setConversationId(payload.getConversationId());
+            run.setState("RUNNING");
+            run.setMode(workflow.getMode());
+            run.setStartedAt(LocalDateTime.now());
+            run.setDeleted(0);
+            runMapper.insert(run);
+
+            // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：运行图固化进 PayloadStore，后续发布或改草稿不影响已开始的运行；代码来源：AI生成
+            DifyRunContext context = new DifyRunContext(graphJson, payload.getInputsJson(), null);
+            run.setInputRef(payloadStore.storeJson(workspaceId, context));
+            runMapper.updateById(run);
+            return new PreparedRun(run, context);
+        });
     }
 
     @Override
@@ -553,7 +598,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         if (context == null || context.failedNodeId() == null || context.failedNodeId().isBlank()) {
             throw new IllegalArgumentException("运行没有可重跑的失败节点: " + runId);
         }
-        return execute(run, context, context.failedNodeId());
+        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：适配带事件回调的执行方法签名，重跑仍按同步无事件处理；代码来源：AI生成
+        return execute(run, context, context.failedNodeId(), DifyNodeEventSink.NOOP, currentUsername(), null);
     }
 
     @Override
@@ -707,8 +753,10 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         return sum;
     }
 
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：图执行保持在事务外，节点轨迹与终态改为短事务落盘，并向图引擎透传事件回调；代码来源：AI生成
     private DifyRunExecutionResponse execute(DifyWorkflowRunEntity run, DifyRunContext context,
-                                             String startNodeId) {
+                                             String startNodeId, DifyNodeEventSink sink,
+                                             String username, String baseUrl) {
         try {
             JsonNode root = objectMapper.readTree(context.graphJson());
             JsonNode graph = root.path("workflow").path("graph");
@@ -727,42 +775,49 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             DifyVariablePool pool = DifyVariablePool.fromGraph(root, systemInputs, objectMapper);
 
             DifyRunResult result = new DifyGraphEngine(graph, registry, pool, objectMapper, config,
-                    run.getId(), run.getConversationId(), run.getWorkspaceId(), startNodeId).run();
+                    run.getId(), run.getConversationId(), run.getWorkspaceId(), startNodeId,
+                    sink, username, baseUrl).run();
 
-            for (DifyNodeExecutionRecord record : result.nodeExecutions()) {
-                DifyNodeExecutionEntity entity = new DifyNodeExecutionEntity();
-                entity.setRunId(run.getId());
-                entity.setNodeId(record.nodeId());
-                entity.setNodeType(record.nodeType());
-                entity.setStatus(record.status());
-                // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：持久化节点入参快照，供调试详情查看；代码来源：AI生成
-                entity.setInputJson(record.inputs() == null ? null : record.inputs().toString());
-                entity.setOutputJson(record.outputs() == null ? null : record.outputs().toString());
-                entity.setErrorMessage(record.errorMessage());
-                entity.setElapsedMs(record.elapsedMs());
-                entity.setIterationIndex(record.iterationIndex());
-                nodeExecutionMapper.insert(entity);
-            }
+            transactionTemplate().executeWithoutResult(status -> {
+                for (DifyNodeExecutionRecord record : result.nodeExecutions()) {
+                    DifyNodeExecutionEntity entity = new DifyNodeExecutionEntity();
+                    entity.setRunId(run.getId());
+                    entity.setNodeId(record.nodeId());
+                    entity.setNodeType(record.nodeType());
+                    entity.setStatus(record.status());
+                    // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：持久化节点入参快照，供调试详情查看；代码来源：AI生成
+                    entity.setInputJson(record.inputs() == null ? null : record.inputs().toString());
+                    entity.setOutputJson(record.outputs() == null ? null : record.outputs().toString());
+                    entity.setErrorMessage(record.errorMessage());
+                    entity.setElapsedMs(record.elapsedMs());
+                    entity.setIterationIndex(record.iterationIndex());
+                    nodeExecutionMapper.insert(entity);
+                }
 
-            DifyRunContext updated = new DifyRunContext(
-                    context.graphJson(), context.inputsJson(), result.failedNodeId());
-            run.setInputRef(payloadStore.storeJson(run.getWorkspaceId(), updated));
-            run.setState(result.succeeded() ? "COMPLETED" : "FAILED");
-            run.setErrorMessage(result.errorMessage());
-            run.setOutputRef(payloadStore.storeJson(run.getWorkspaceId(), result.outputs()));
-            run.setCompletedAt(LocalDateTime.now());
-            runMapper.updateById(run);
+                DifyRunContext updated = new DifyRunContext(
+                        context.graphJson(), context.inputsJson(), result.failedNodeId());
+                run.setInputRef(payloadStore.storeJson(run.getWorkspaceId(), updated));
+                // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：协作式停止的流式运行落为 ABORTED，避免被 FAILED 覆盖；代码来源：AI生成
+                run.setState(sink.isStopRequested() ? "ABORTED"
+                        : result.succeeded() ? "COMPLETED" : "FAILED");
+                run.setErrorMessage(result.errorMessage());
+                run.setOutputRef(payloadStore.storeJson(run.getWorkspaceId(), result.outputs()));
+                run.setCompletedAt(LocalDateTime.now());
+                runMapper.updateById(run);
 
-            writeConversationVariables(run, pool);
+                writeConversationVariables(run, pool);
+            });
             List<DifyNodeExecutionEntity> executions = nodeExecutions(run.getId());
             return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
                     result.failedNodeId(), payloadStore.readString(run.getOutputRef()),
                     executions, elapsedMs(run, executions));
         } catch (Exception e) {
-            run.setState("FAILED");
-            run.setErrorMessage(e.getMessage());
-            run.setCompletedAt(LocalDateTime.now());
-            runMapper.updateById(run);
+            transactionTemplate().executeWithoutResult(status -> {
+                run.setState(sink.isStopRequested() ? "ABORTED" : "FAILED");
+                run.setErrorMessage(e.getMessage());
+                run.setCompletedAt(LocalDateTime.now());
+                runMapper.updateById(run);
+            });
             List<DifyNodeExecutionEntity> executions = nodeExecutions(run.getId());
             return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
                     startNodeId, null, executions, elapsedMs(run, executions));

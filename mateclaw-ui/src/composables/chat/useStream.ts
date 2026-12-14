@@ -69,6 +69,11 @@ export type SSEEventType =
   // exist in the union purely so TypeScript callers can register handlers
   // with a typed `on(event, handler)` signature.
   | 'stream_started'
+  // Dify 工作流节点运行态（与 /dify/workflows/*/debug-runs/stream 对齐）
+  // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：补充 Dify 流式运行的节点与运行开始事件名；代码来源：AI生成
+  | 'run_started'
+  | 'node_start'
+  | 'node_complete'
   | 'context_prepared'
   | 'llm_request_sent'
   | 'thinking_start'

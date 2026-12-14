@@ -803,6 +803,8 @@
           <div class="debug-chat">
             <div v-for="(message, i) in debugMessages" :key="i" class="debug-message" :class="message.role">
               <div class="debug-role">{{ message.role === 'user' ? 'User' : 'Assistant' }}</div>
+              <!-- 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：流式思考过程单独展示，正文逐块追加；代码来源：AI生成 -->
+              <pre v-if="message.thinking" class="debug-thinking">{{ message.thinking }}</pre>
               <pre>{{ message.content }}</pre>
               <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：结果下方展示总耗时与详情入口；代码来源：AI生成 -->
               <div v-if="message.meta" class="debug-message-meta">
@@ -1065,8 +1067,11 @@ import {
   type DifyNodeData,
   type VariableOption,
 } from '@/composables/useDifyGraph'
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：调试抽屉改为事件驱动的流式渲染，引入 useStream 实例类型；代码来源：AI生成
+import type { UseStreamReturn } from '@/composables/chat/useStream'
 import {
   agentApi,
+  createDifyDebugStream,
   difyWorkflowApi,
   mcpApi,
   modelApi,
@@ -1076,7 +1081,6 @@ import {
   type DifyImportDiagnostic,
   type DifyNodeExecution,
   type DifyPublishedWorkflow,
-  type DifyRunExecutionResponse,
   type DifyWorkflowRevisionSummary,
   type DifyWorkflowRunSummary,
   type DifyWorkflowSummary,
@@ -1149,7 +1153,16 @@ interface DebugMessageMeta {
   executions: DifyNodeExecution[]
 }
 const debugInputs = ref<Record<string, any>>({})
-const debugMessages = ref<Array<{ role: 'user' | 'assistant'; content: string; meta?: DebugMessageMeta }>>([])
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：消息支持流式思考过程，并保留当前 SSE 连接以便抽屉关闭时断开；代码来源：AI生成
+interface DebugMessage {
+  role: 'user' | 'assistant'
+  content: string
+  thinking?: string
+  meta?: DebugMessageMeta
+}
+const debugMessages = ref<DebugMessage[]>([])
+let debugStream: UseStreamReturn | null = null
+let debugUnsubscribers: Array<() => void> = []
 // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：抽屉增加版本历史模式；代码来源：AI生成
 const drawerMode = ref<'chat' | 'history' | 'detail' | 'versions'>('chat')
 // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加运行记录抽屉状态与详情返回来源；代码来源：AI生成
@@ -2454,11 +2467,26 @@ async function exportRevisionDsl(row: DifyWorkflowRevisionSummary) {
   }
 }
 
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：抽屉关闭时断开 SSE 并清理订阅，避免后台持续接收；代码来源：AI生成
+function disconnectDebugStream() {
+  debugUnsubscribers.forEach((off) => off())
+  debugUnsubscribers = []
+  if (debugStream) {
+    debugStream.disconnect()
+    debugStream = null
+  }
+}
+
 function closeDebugDrawer() {
   if (viewingRevision.value) backToDraft()
   revisionMenuId.value = null
   debugOpen.value = false
+  disconnectDebugStream()
 }
+
+watch(debugOpen, (open) => {
+  if (!open) disconnectDebugStream()
+})
 
 async function openDebug() {
   if (!selected.value || busy.value) return
@@ -2838,35 +2866,89 @@ function clearRunTrace() {
   hasRunTrace.value = false
 }
 
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：收到节点事件时即时着色单个节点，done 到达后由 applyRunTrace 按真实轨迹覆盖；代码来源：AI生成
+function setNodeRunStatus(nodeId: string, status: string) {
+  nodes.value = nodes.value.map((node) => String(node.id) === String(nodeId)
+    ? { ...node, data: { ...node.data, runStatus: status } }
+    : node)
+  flowRef.value?.updateNodeData?.(String(nodeId), { runStatus: status })
+  hasRunTrace.value = true
+}
+
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：调试发送改为事件驱动：stream_started 建占位消息，增量追加正文/思考，节点事件即时着色，done 落最终轨迹与详情；代码来源：AI生成
 async function sendDebug() {
   if (!selected.value || debugRunning.value) return
+  disconnectDebugStream()
+  const workflowId = selected.value.id
   const inputs = { ...debugInputs.value }
   debugMessages.value.push({ role: 'user', content: formatDebugContent(inputs) })
+  const placeholder: DebugMessage = { role: 'assistant', content: '' }
+  debugMessages.value.push(placeholder)
+  let content = ''
+  let thinking = ''
+  let runId = 0
   debugRunning.value = true
   markDebugRunning()
-  try {
-    // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：调试发送走草稿运行端点，与正式发布版本隔离；代码来源：AI生成
-    const res = await difyWorkflowApi.debugRun(selected.value.id, { inputsJson: JSON.stringify(inputs) })
-    const result = res.data as unknown as DifyRunExecutionResponse
-    const executions = result?.nodeExecutions ?? []
+
+  const stream = createDifyDebugStream(workflowId)
+  debugStream = stream
+  const on = (event: Parameters<typeof stream.on>[0], handler: (data: any) => void) => {
+    debugUnsubscribers.push(stream.on(event, handler))
+  }
+
+  on('stream_started', (data) => {
+    runId = Number(data?.runId ?? 0)
+    placeholder.meta = { runId, state: 'RUNNING', executions: [] }
+  })
+  on('node_start', (data) => {
+    if (data?.nodeId) setNodeRunStatus(String(data.nodeId), 'RUNNING')
+  })
+  on('node_complete', (data) => {
+    if (data?.nodeId) setNodeRunStatus(String(data.nodeId), String(data.status ?? 'SUCCEEDED'))
+  })
+  on('content_delta', (data) => {
+    const delta = typeof data?.delta === 'string' ? data.delta : ''
+    if (!delta) return
+    content += delta
+    placeholder.content = content
+  })
+  on('thinking_delta', (data) => {
+    const delta = typeof data?.delta === 'string' ? data.delta : ''
+    if (!delta) return
+    thinking += delta
+    placeholder.thinking = thinking
+  })
+  on('done', (data) => {
+    const executions: DifyNodeExecution[] = data?.nodeExecutions ?? []
     const meta: DebugMessageMeta = {
-      runId: result?.runId ?? 0,
-      state: result?.state ?? 'FAILED',
-      elapsedMs: result?.elapsedMs ?? null,
-      failedNodeId: result?.failedNodeId ?? null,
+      runId: Number(data?.runId ?? runId),
+      state: String(data?.state ?? 'COMPLETED'),
+      elapsedMs: data?.elapsedMs ?? null,
+      failedNodeId: data?.failedNodeId ?? null,
       executions,
     }
+    placeholder.meta = meta
+    placeholder.content = meta.state === 'FAILED'
+      ? `${t('difyWorkflow.debugFailed')}: ${data?.errorMessage ?? ''}`
+      : formatDebugContent(data?.outputJson ?? content)
     // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行返回后按真实节点状态着色并保存详情数据；代码来源：AI生成
     applyRunTrace(executions, meta.failedNodeId)
-    const content = result?.state === 'FAILED'
-      ? `${t('difyWorkflow.debugFailed')}: ${result.errorMessage ?? ''}`
-      : formatDebugContent(result?.outputJson ?? result)
-    debugMessages.value.push({ role: 'assistant', content, meta })
+    debugRunning.value = false
+  })
+  on('error', (data) => {
+    clearRunTrace()
+    placeholder.content = `${t('difyWorkflow.debugFailed')}: ${data?.message ?? ''}`
+    debugRunning.value = false
+  })
+
+  try {
+    await stream.connect({ inputsJson: JSON.stringify(inputs) })
   } catch (e) {
     clearRunTrace()
-    debugMessages.value.push({ role: 'assistant', content: `${t('difyWorkflow.debugFailed')}: ${(e as Error).message}` })
+    placeholder.content = `${t('difyWorkflow.debugFailed')}: ${(e as Error).message}`
   } finally {
     debugRunning.value = false
+    disconnectDebugStream()
   }
 }
 

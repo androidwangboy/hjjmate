@@ -1,0 +1,305 @@
+package vip.mate.workflow.dify.stream;
+
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：新增按 runId 管理的 SSE 注册表，负责 emitter 注册/广播/关闭、事件 id、缓冲回放、心跳与停止信号；代码来源：AI生成
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Component;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import vip.mate.channel.web.Utf8SseEmitter;
+
+import jakarta.annotation.PreDestroy;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Dify 流式运行的轻量 SSE 注册表。
+ *
+ * <p>维度是 runId（而非 chat 的 conversationId），接口形状保持 register/attach/broadcast/complete，
+ * 便于将来专家对话直接对接。事件统一在此分配单调 id 并写入缓冲，前端可据此去重和重连回放。
+ */
+@Component
+public class DifyRunStreamRegistry {
+
+    private static final long EMITTER_TIMEOUT_MS = 10 * 60 * 1000L;
+    private static final long DONE_RETENTION_MS = 5 * 60 * 1000L;
+    private static final long HEARTBEAT_INTERVAL_MS = 15_000L;
+    private static final int MAX_BUFFER_SIZE = 20_000;
+
+    private final ObjectMapper objectMapper;
+    private final ConcurrentHashMap<Long, RunState> runs = new ConcurrentHashMap<>();
+    private final AtomicLong eventIds = new AtomicLong(System.currentTimeMillis() * 1024L);
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "dify-sse-heartbeat");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    public DifyRunStreamRegistry(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+        scheduler.scheduleAtFixedRate(this::heartbeatAll,
+                HEARTBEAT_INTERVAL_MS, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        scheduler.scheduleAtFixedRate(this::cleanup, 1, 1, TimeUnit.MINUTES);
+    }
+
+    private record SseEvent(long id, String name, String json) {
+    }
+
+    private static final class RunState {
+        private final long runId;
+        private final long workflowId;
+        private final String mode;
+        private final List<SseEmitter> emitters = new ArrayList<>();
+        private final List<SseEvent> buffer = new ArrayList<>();
+        private final Object lock = new Object();
+        private final AtomicBoolean stopRequested = new AtomicBoolean(false);
+        private volatile boolean done;
+        private volatile long doneAt;
+
+        private RunState(long runId, long workflowId, String mode) {
+            this.runId = runId;
+            this.workflowId = workflowId;
+            this.mode = mode;
+        }
+    }
+
+    /** 注册一次运行并附着首个 emitter；UTF-8 emitter 避免中文乱码。 */
+    public SseEmitter register(long runId, long workflowId, String mode) {
+        RunState state = runs.compute(runId, (id, existing) ->
+                existing == null || existing.done ? new RunState(id, workflowId, mode) : existing);
+        SseEmitter emitter = new Utf8SseEmitter(EMITTER_TIMEOUT_MS);
+        synchronized (state.lock) {
+            state.emitters.add(emitter);
+        }
+        emitter.onCompletion(() -> detach(state, emitter));
+        emitter.onTimeout(() -> {
+            detach(state, emitter);
+            try {
+                emitter.complete();
+            } catch (Exception ignored) {
+                // 连接可能已关闭，忽略重复 complete
+            }
+        });
+        emitter.onError(error -> detach(state, emitter));
+        return emitter;
+    }
+
+    /** 重连附着：按 id 回放 lastEventId 之后的缓冲事件。 */
+    public boolean attach(long runId, SseEmitter emitter, long lastEventId) {
+        RunState state = runs.get(runId);
+        if (state == null) {
+            return false;
+        }
+        synchronized (state.lock) {
+            for (SseEvent event : state.buffer) {
+                if (event.id() <= lastEventId) {
+                    continue;
+                }
+                try {
+                    emitter.send(SseEmitter.event().id(Long.toString(event.id()))
+                            .name(event.name()).data(event.json()));
+                } catch (IOException | IllegalStateException e) {
+                    return false;
+                }
+            }
+            state.emitters.add(emitter);
+        }
+        emitter.onCompletion(() -> detach(state, emitter));
+        emitter.onTimeout(emitter::complete);
+        emitter.onError(error -> detach(state, emitter));
+        return true;
+    }
+
+    /** 广播业务事件：统一分配 SSE id 并缓存，供重放与前端去重。 */
+    public void broadcast(long runId, String eventName, Object payload) {
+        RunState state = runs.get(runId);
+        if (state == null) {
+            return;
+        }
+        broadcast(state, eventName, toJson(payload), false);
+    }
+
+    private String toJson(Object payload) {
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (Exception e) {
+            return "{\"message\":\"serialization_error\"}";
+        }
+    }
+
+    private void broadcast(RunState state, String eventName, String json, boolean control) {
+        long eventId = 0L;
+        List<SseEmitter> targets;
+        synchronized (state.lock) {
+            if (!control) {
+                eventId = eventIds.getAndIncrement();
+                state.buffer.add(new SseEvent(eventId, eventName, json));
+                if (state.buffer.size() > MAX_BUFFER_SIZE) {
+                    state.buffer.subList(0, state.buffer.size() - MAX_BUFFER_SIZE).clear();
+                }
+            }
+            targets = new ArrayList<>(state.emitters);
+        }
+        List<SseEmitter> dead = new ArrayList<>();
+        for (SseEmitter emitter : targets) {
+            try {
+                SseEmitter.SseEventBuilder builder = SseEmitter.event().name(eventName).data(json);
+                if (!control) {
+                    builder.id(Long.toString(eventId));
+                }
+                emitter.send(builder);
+            } catch (IOException | IllegalStateException e) {
+                dead.add(emitter);
+            }
+        }
+        if (!dead.isEmpty()) {
+            synchronized (state.lock) {
+                state.emitters.removeAll(dead);
+            }
+        }
+    }
+
+    /** 运行结束：停止心跳，短暂延迟后关闭 emitter，缓冲保留供重连回放。 */
+    public void complete(long runId) {
+        RunState state = runs.get(runId);
+        if (state == null) {
+            return;
+        }
+        synchronized (state.lock) {
+            if (state.done) {
+                return;
+            }
+            state.done = true;
+            state.doneAt = System.currentTimeMillis();
+        }
+        scheduler.schedule(() -> {
+            List<SseEmitter> targets;
+            synchronized (state.lock) {
+                targets = new ArrayList<>(state.emitters);
+            }
+            for (SseEmitter emitter : targets) {
+                try {
+                    emitter.complete();
+                } catch (Exception ignored) {
+                    // 已关闭的连接忽略
+                }
+            }
+        }, 200, TimeUnit.MILLISECONDS);
+    }
+
+    /** 请求停止运行；图引擎在波次边界与节点执行前协作式检查。 */
+    public void requestStop(long runId) {
+        RunState state = runs.get(runId);
+        if (state != null) {
+            state.stopRequested.set(true);
+        }
+    }
+
+    public boolean isStopRequested(long runId) {
+        RunState state = runs.get(runId);
+        return state != null && state.stopRequested.get();
+    }
+
+    /** 供执行线程使用的事件回调，所有事件均带 nodeId。 */
+    public DifyNodeEventSink sink(long runId) {
+        return new DifyNodeEventSink() {
+            @Override
+            public void nodeStart(String nodeId, String nodeType, String title) {
+                Map<String, Object> payload = base(nodeId);
+                payload.put("nodeType", nodeType);
+                payload.put("title", title);
+                broadcast(runId, DifyStreamEventNames.NODE_START, payload);
+            }
+
+            @Override
+            public void nodeComplete(String nodeId, String nodeType, String status, long elapsedMs,
+                                     String errorMessage) {
+                Map<String, Object> payload = base(nodeId);
+                payload.put("nodeType", nodeType);
+                payload.put("status", status);
+                payload.put("elapsedMs", elapsedMs);
+                payload.put("errorMessage", errorMessage);
+                broadcast(runId, DifyStreamEventNames.NODE_COMPLETE, payload);
+            }
+
+            @Override
+            public void contentDelta(String nodeId, String delta) {
+                Map<String, Object> payload = base(nodeId);
+                payload.put("delta", delta);
+                broadcast(runId, DifyStreamEventNames.CONTENT_DELTA, payload);
+            }
+
+            @Override
+            public void thinkingDelta(String nodeId, String delta) {
+                Map<String, Object> payload = base(nodeId);
+                payload.put("delta", delta);
+                broadcast(runId, DifyStreamEventNames.THINKING_DELTA, payload);
+            }
+
+            @Override
+            public void event(String nodeId, String eventType, Map<String, Object> data) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                if (data != null) {
+                    payload.putAll(data);
+                }
+                payload.put("runId", runId);
+                payload.put("nodeId", nodeId);
+                broadcast(runId, eventType, payload);
+            }
+
+            @Override
+            public boolean isStopRequested() {
+                return DifyRunStreamRegistry.this.isStopRequested(runId);
+            }
+
+            private Map<String, Object> base(String nodeId) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("runId", runId);
+                payload.put("nodeId", nodeId);
+                return payload;
+            }
+        };
+    }
+
+    private void detach(RunState state, SseEmitter emitter) {
+        synchronized (state.lock) {
+            state.emitters.remove(emitter);
+        }
+    }
+
+    private void heartbeatAll() {
+        for (RunState state : runs.values()) {
+            if (state.done) {
+                continue;
+            }
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("runId", state.runId);
+            payload.put("workflowId", state.workflowId);
+            payload.put("mode", state.mode);
+            payload.put("timestamp", System.currentTimeMillis());
+            broadcast(state, DifyStreamEventNames.HEARTBEAT, toJson(payload), true);
+        }
+    }
+
+    private void cleanup() {
+        long now = System.currentTimeMillis();
+        runs.forEach((runId, state) -> {
+            if (state.done && now - state.doneAt > DONE_RETENTION_MS) {
+                runs.remove(runId, state);
+            }
+        });
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        scheduler.shutdownNow();
+    }
+}

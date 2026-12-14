@@ -10,6 +10,8 @@ package vip.mate.workflow.dify.runtime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：引入节点事件回调，在图执行边界广播节点状态；代码来源：AI生成
+import vip.mate.workflow.dify.stream.DifyNodeEventSink;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -61,6 +63,10 @@ public class DifyGraphEngine {
     private final String conversationId;
     private final Long workspaceId;
     private final String startNodeId;
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：保存事件回调与发起人信息，供节点上下文透传；代码来源：AI生成
+    private final DifyNodeEventSink sink;
+    private final String username;
+    private final String baseUrl;
 
     private final Map<String, GNode> nodes = new LinkedHashMap<>();
     private final List<GEdge> edges = new ArrayList<>();
@@ -93,6 +99,16 @@ public class DifyGraphEngine {
     public DifyGraphEngine(JsonNode graph, DifyNodeRegistry registry, DifyVariablePool variablePool,
                            ObjectMapper objectMapper, DifyGraphConfig config, Long runId, String conversationId,
                            Long workspaceId, String startNodeId) {
+        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：保留原构造器兼容同步路径与单测，默认无事件；代码来源：AI生成
+        this(graph, registry, variablePool, objectMapper, config, runId, conversationId,
+                workspaceId, startNodeId, DifyNodeEventSink.NOOP, null, null);
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：新增带事件回调的构造器，供流式运行发送节点与正文增量；代码来源：AI生成
+    public DifyGraphEngine(JsonNode graph, DifyNodeRegistry registry, DifyVariablePool variablePool,
+                           ObjectMapper objectMapper, DifyGraphConfig config, Long runId, String conversationId,
+                           Long workspaceId, String startNodeId, DifyNodeEventSink sink,
+                           String username, String baseUrl) {
         this.objectMapper = objectMapper;
         this.registry = registry;
         this.variablePool = variablePool;
@@ -101,6 +117,9 @@ public class DifyGraphEngine {
         this.conversationId = conversationId;
         this.workspaceId = workspaceId;
         this.startNodeId = startNodeId;
+        this.sink = sink == null ? DifyNodeEventSink.NOOP : sink;
+        this.username = username;
+        this.baseUrl = baseUrl;
         this.finalOutputs = objectMapper.createObjectNode();
         loadGraph(graph);
     }
@@ -121,6 +140,11 @@ public class DifyGraphEngine {
             }
 
             while (!ready.isEmpty()) {
+                // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：波次边界检查停止信号，支持流式运行中止；代码来源：AI生成
+                if (sink.isStopRequested()) {
+                    abortMessage = "运行已中止";
+                    break;
+                }
                 if (++steps > config.maxSteps()) {
                     abortMessage = "超过最大调度步数 " + config.maxSteps();
                     break;
@@ -205,18 +229,35 @@ public class DifyGraphEngine {
         GNode node = nodes.get(nodeId);
         long start = System.currentTimeMillis();
         DifyNode handler = registry.get(node.type());
+        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：向节点上下文透传事件回调与发起人信息，标题缺省用 nodeId；代码来源：AI生成
+        String title = node.data().path("title").asText(node.id());
         DifyNodeContext context = new DifyNodeContext(
-                node.id(), node.type(), node.data(), variablePool, runId, conversationId, null, workspaceId);
+                node.id(), node.type(), node.data(), variablePool, runId, conversationId, null,
+                workspaceId, sink, username, baseUrl);
+        sink.nodeStart(node.id(), node.type(), title);
         // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：节点执行前快照变量池作为入参，供调试详情展示；代码来源：AI生成
         JsonNode inputs = variablePool.snapshot();
 
         int maxRetries = retryMax(node.data());
         int retryCount = 0;
-        DifyNodeResult result = handler.execute(context);
+        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：节点执行前再次检查停止信号，协作式中止运行；代码来源：AI生成
+        DifyNodeResult result = sink.isStopRequested()
+                ? DifyNodeResult.failed("运行已中止", "RunStopped")
+                : handler.execute(context);
         while (result.status() == DifyNodeResult.Status.FAILED && retryCount < maxRetries) {
+            // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：停止后不再重试，避免中止被延迟；代码来源：AI生成
+            if (sink.isStopRequested()) {
+                break;
+            }
             retryCount++;
             sleep(Math.min(retryInterval(node.data()), config.retryIntervalCapMs()));
             result = handler.execute(context);
+        }
+
+        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：停止信号优先于错误策略，直接落 ABORTED；代码来源：AI生成
+        if (sink.isStopRequested()) {
+            return abortOutcome(node, DifyNodeResult.failed("运行已中止", "RunStopped"),
+                    "ABORTED", retryCount, start, inputs);
         }
 
         String status;
@@ -245,14 +286,19 @@ public class DifyGraphEngine {
         DifyNodeExecutionRecord record = new DifyNodeExecutionRecord(
                 node.id(), node.type(), status, result.outputs(), result.errorMessage(),
                 System.currentTimeMillis() - start, null, retryCount, inputs);
+        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：节点执行结束时广播 node_complete，供画布即时着色；代码来源：AI生成
+        sink.nodeComplete(node.id(), node.type(), status, record.elapsedMs(), result.errorMessage());
         return new Outcome(node, result, record, false, null);
     }
 
     private Outcome abortOutcome(GNode node, DifyNodeResult result, String status, int retries,
                                  long start, JsonNode inputs) {
+        long elapsedMs = System.currentTimeMillis() - start;
         DifyNodeExecutionRecord record = new DifyNodeExecutionRecord(
                 node.id(), node.type(), status, null, result.errorMessage(),
-                System.currentTimeMillis() - start, null, retries, inputs);
+                elapsedMs, null, retries, inputs);
+        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：失败与中止路径同样广播 node_complete，避免画布节点停留在运行中；代码来源：AI生成
+        sink.nodeComplete(node.id(), node.type(), status, elapsedMs, result.errorMessage());
         return new Outcome(node, result, record, true,
                 "节点 " + node.id() + " 失败且无可用错误策略: " + result.errorMessage());
     }
@@ -327,8 +373,12 @@ public class DifyGraphEngine {
             return;
         }
         skipped.add(nodeId);
-        records.add(new DifyNodeExecutionRecord(nodeId, nodes.get(nodeId).type(), "SKIPPED",
+        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：跳过节点不经过 executeOne，补发开始与完成事件以便画布最终着色一致；代码来源：AI生成
+        GNode skippedNode = nodes.get(nodeId);
+        sink.nodeStart(nodeId, skippedNode.type(), skippedNode.data().path("title").asText(nodeId));
+        records.add(new DifyNodeExecutionRecord(nodeId, skippedNode.type(), "SKIPPED",
                 null, null, 0, null, 0));
+        sink.nodeComplete(nodeId, skippedNode.type(), "SKIPPED", 0L, null);
         for (GEdge edge : outgoing.getOrDefault(nodeId, List.of())) {
             markSkipped(edge);
         }

@@ -11,6 +11,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
+// 修改人:祝奔；时间：2026-12-14T14:11:35.718Z；修改原因/内容：引入增量旁路注册表，让 Dify 专家节点也能逐字收到正文/思考；代码来源：AI生成
+import vip.mate.agent.context.AgentDeltaSinkRegistry;
 import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.llm.chatmodel.AssistantThinkingRelay;
 import vip.mate.llm.chatmodel.ReasoningContentCache;
@@ -2268,12 +2270,16 @@ public class NodeStreamingChatHelper {
      * 广播 delta 事件（content_delta / thinking_delta）
      */
     private void broadcastDelta(String conversationId, String eventName, String delta) {
-        if (streamTracker == null || conversationId == null || conversationId.isEmpty()) {
+        if (conversationId == null || conversationId.isEmpty()) {
             return;
         }
-        // 手动构建 JSON 避免序列化开销，格式与 ChatController.broadcastEvent 一致
-        String json = buildDeltaJson(delta);
-        streamTracker.broadcast(conversationId, eventName, json);
+        if (streamTracker != null) {
+            // 手动构建 JSON 避免序列化开销，格式与 ChatController.broadcastEvent 一致
+            String json = buildDeltaJson(delta);
+            streamTracker.broadcast(conversationId, eventName, json);
+        }
+        // 修改人:祝奔；时间：2026-12-14T14:11:35.718Z；修改原因/内容：同一份逐字增量旁路给 Dify 工作流等订阅方，主聊天广播行为不变；代码来源：AI生成
+        AgentDeltaSinkRegistry.emit(conversationId, eventName, delta);
     }
 
     /**

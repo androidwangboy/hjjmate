@@ -22,6 +22,8 @@ import vip.mate.workflow.dify.dto.DifyImportResult;
 import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
 import vip.mate.workflow.dify.model.DifyModelMappingEntity;
 import vip.mate.workflow.dify.model.DifyWorkflowEntity;
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：引入节点事件回调，供流式运行在执行图上广播节点与正文增量；代码来源：AI生成
+import vip.mate.workflow.dify.stream.DifyNodeEventSink;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -88,7 +90,18 @@ public interface DifyWorkflowService {
     /** 调试运行：执行当前草稿，与已发布版本隔离。 */
     DifyRunExecutionResponse startDebugRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request);
 
-    /** 中止运行（首版仅标记状态，不打断已开始的同步执行）。 */
+    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：新增流式运行的短事务准备与异步执行接口，拆分长事务并注入节点事件回调；代码来源：AI生成
+    /** 流式正式运行的准备阶段：短事务创建 RUNNING 运行行并固化输入快照，立即返回 runId。 */
+    DifyRunExecutionResponse prepareRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request);
+
+    /** 流式调试运行的准备阶段：取当前草稿，短事务创建 RUNNING 运行行并返回 runId。 */
+    DifyRunExecutionResponse prepareDebugRun(long workspaceId, long workflowId, DifyWorkflowRunRequest request);
+
+    /** 在已准备的运行上执行图、落节点轨迹与终态；由异步线程调用，事件经 sink 广播。 */
+    DifyRunExecutionResponse executeStreamRun(long workspaceId, long runId, DifyNodeEventSink sink,
+                                              String username, String baseUrl);
+
+    /** 中止运行（流式运行时通过注册表发送协作式停止信号）。 */
     DifyRunExecutionResponse abortRun(long workspaceId, long runId);
 
     /** 从上次失败节点重跑。 */

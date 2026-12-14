@@ -4,6 +4,8 @@ import axios from 'axios'
 import { handleAuthFailure, updateTokenFromHeader } from '@/utils/auth'
 import { WIKI_UPLOAD_TIMEOUT_MS } from '@/utils/wikiUpload'
 import { withCtx } from '@/utils/appPaths'
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：复用 useStream 实现 Dify 调试运行的 SSE 流式调用；代码来源：AI生成
+import { useStream, type UseStreamReturn } from '@/composables/chat/useStream'
 import type {
   ApprovalGrant,
   ApprovalGrantPage,
@@ -1899,6 +1901,9 @@ export const difyWorkflowApi = {
     http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/runs`, data ?? {}),
   debugRun: (id: number, data?: { inputsJson?: string; conversationId?: string }) =>
     http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/debug-runs`, data ?? {}),
+  // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：增加流式调试运行与停止信号接口；代码来源：AI生成
+  stopRun: (runId: number) =>
+    http.post<{ runId: number; stopRequested: boolean }>(`/dify/workflows/runs/${runId}/stop`),
   // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加运行记录列表与单条运行详情查询接口；代码来源：AI生成
   // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录查询支持按开始日期范围过滤；代码来源：AI生成
   // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录改为分页查询，默认每页 15 条、最多 100 条；代码来源：AI生成
@@ -1916,6 +1921,19 @@ export const difyWorkflowApi = {
   listModelMappings: () => http.get<DifyModelMapping[]>('/dify/workflows/model-mappings'),
   upsertModelMapping: (data: Omit<DifyModelMapping, 'id' | 'workspaceId'>) =>
     http.post<DifyModelMapping>('/dify/workflows/model-mappings', data),
+}
+
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：创建 Dify 流式调试连接，手动补 X-Workspace-Id（useStream 的 fetch 不走 axios 拦截器）；代码来源：AI生成
+export function createDifyDebugStream(workflowId: number): UseStreamReturn {
+  const headers: Record<string, string> = {}
+  const workspaceId = localStorage.getItem('mc-workspace-id')
+  if (workspaceId) {
+    headers['X-Workspace-Id'] = workspaceId
+  }
+  return useStream({
+    url: withCtx(`/api/v1/dify/workflows/${workflowId}/debug-runs/stream`),
+    headers,
+  })
 }
 
 export interface GeneratedDraft {
