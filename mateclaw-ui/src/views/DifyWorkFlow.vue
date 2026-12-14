@@ -796,10 +796,11 @@
             <div v-if="!debugVariables.length" class="diag-empty">{{ t('difyWorkflow.debugNoVariables') }}</div>
             <label v-for="v in debugVariables" :key="String(v.variable)" class="field">
               <span>{{ v.label || v.variable }}</span>
-              <input
+              <textarea
                 v-if="v.type !== 'number'"
                 v-model="debugInputs[String(v.variable)]"
                 :placeholder="String(v.variable)"
+                :autosize="true"
               />
               <input
                 v-else
@@ -828,38 +829,66 @@
               </div>
             </div>
             <div v-if="!detailData.executions.length" class="diag-empty">{{ t('difyWorkflow.noNodeExecutions') }}</div>
-            <div
-              v-for="(exec, idx) in detailData.executions"
-              :key="`${exec.nodeId}-${idx}`"
-              class="detail-node"
-              :class="{ 'detail-node--error': exec.status === 'FAILED' || exec.status === 'EXCEPTION' }"
-            >
-              <button class="detail-node-head" @click="toggleDetailNode(`${exec.nodeId}-${idx}`)">
-                <span class="detail-status" :class="detailStatusClass(exec.status)">{{ detailStatusText(exec.status) }}</span>
-                <span class="detail-node-name">{{ nodeTitle(exec.nodeId) }}</span>
-                <span class="detail-node-type">{{ exec.nodeType }}</span>
-                <span class="detail-node-time">{{ formatDuration(exec.elapsedMs) }}</span>
-                <span class="detail-chevron">{{ expandedDetailNodes.has(`${exec.nodeId}-${idx}`) ? '▾' : '▸' }}</span>
-              </button>
-              <div v-if="expandedDetailNodes.has(`${exec.nodeId}-${idx}`)" class="detail-node-body">
-                <div v-if="exec.iterationIndex != null" class="detail-section">
-                  <span class="detail-label">{{ t('difyWorkflow.iteration') }}</span>
-                  <span>#{{ exec.iterationIndex + 1 }}</span>
-                </div>
-                <div class="detail-section">
-                  <span class="detail-label">{{ t('difyWorkflow.nodeInputs') }}</span>
-                  <pre>{{ formatTraceJson(exec.inputJson) }}</pre>
-                </div>
-                <div class="detail-section">
-                  <span class="detail-label">{{ t('difyWorkflow.nodeOutputs') }}</span>
-                  <pre>{{ formatTraceJson(exec.outputJson) }}</pre>
-                </div>
-                <div v-if="exec.errorMessage" class="detail-section detail-section--error">
-                  <span class="detail-label">{{ t('difyWorkflow.nodeError') }}</span>
-                  <pre>{{ exec.errorMessage }}</pre>
+            <!-- 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：运行详情按迭代节点分组展示每次迭代的子节点执行情况；代码来源：AI生成 -->
+            <template v-for="row in detailRows" :key="row.key">
+              <!-- 修改人:祝奔；时间：2026-12-14T07:10:05.098Z；修改原因/内容：轮次行与子节点行按展开状态显隐，修复迭代节点点击无法收起；代码来源：AI生成 -->
+              <div
+                v-if="!row.hidden && row.kind !== 'round'"
+                class="detail-node"
+                :class="{
+                  'detail-node--error': isFailedStatus(row.exec?.status),
+                  'detail-node--iteration': row.kind === 'iteration',
+                  'detail-node--child': row.kind === 'child',
+                }"
+                :style="row.depth ? { marginLeft: `${row.depth * 12}px` } : undefined"
+              >
+                <button class="detail-node-head" @click="toggleDetailRow(row)">
+                  <span class="detail-status" :class="detailStatusClass(String(row.exec?.status ?? ''))">{{ detailStatusText(String(row.exec?.status ?? '')) }}</span>
+                  <span class="detail-node-name">{{ detailRowTitle(row) }}</span>
+                  <span class="detail-node-type">{{ row.exec?.nodeType }}</span>
+                  <span class="detail-node-time">{{ formatDuration(row.exec?.elapsedMs) }}</span>
+                  <span class="detail-chevron">{{ isRowExpanded(row) ? '▾' : '▸' }}</span>
+                </button>
+                <div v-if="row.kind !== 'iteration' && isRowExpanded(row)" class="detail-node-body">
+                  <div v-if="row.kind === 'child'" class="detail-section">
+                    <span class="detail-label">{{ t('difyWorkflow.iteration') }}</span>
+                    <span>#{{ Number(row.exec?.iterationIndex ?? 0) + 1 }}</span>
+                  </div>
+                  <div class="detail-section">
+                    <span class="detail-label">{{ t('difyWorkflow.nodeInputs') }}</span>
+                    <pre>{{ formatTraceJson(row.exec?.inputJson) }}</pre>
+                  </div>
+                  <div class="detail-section">
+                    <span class="detail-label">{{ t('difyWorkflow.nodeOutputs') }}</span>
+                    <pre>{{ formatTraceJson(row.exec?.outputJson) }}</pre>
+                  </div>
+                  <div v-if="row.exec?.errorMessage" class="detail-section detail-section--error">
+                    <span class="detail-label">{{ t('difyWorkflow.nodeError') }}</span>
+                    <pre>{{ row.exec.errorMessage }}</pre>
+                  </div>
                 </div>
               </div>
-            </div>
+              <div
+                v-else-if="!row.hidden"
+                class="detail-round"
+                :class="{ 'detail-round--error': isFailedStatus(row.status) }"
+                :style="{ marginLeft: `${row.depth * 12}px` }"
+              >
+                <button class="detail-round-head" @click="toggleDetailRound(String(row.iterationNodeId ?? ''), Number(row.index ?? 0))">
+                  <span class="detail-status" :class="detailStatusClass(String(row.status ?? ''))">{{ detailStatusText(String(row.status ?? '')) }}</span>
+                  <span class="detail-round-name">{{ t('difyWorkflow.iterationRound', { n: Number(row.index ?? 0) + 1 }) }}</span>
+                  <span class="detail-node-time">{{ formatDuration(row.elapsedMs) }}</span>
+                  <span class="detail-round-count">{{ t('difyWorkflow.iterationChildCount', { count: row.children?.length ?? 0 }) }}</span>
+                  <span class="detail-chevron">{{ expandedRounds.has(`${row.iterationNodeId}#${row.index}`) ? '▾' : '▸' }}</span>
+                </button>
+                <div
+                  v-if="!row.children?.length && expandedRounds.has(`${row.iterationNodeId}#${row.index}`)"
+                  class="diag-empty detail-round-empty"
+                >
+                  {{ t('difyWorkflow.iterationNoChildren') }}
+                </div>
+              </div>
+            </template>
           </template>
         </div>
       </aside>
@@ -984,6 +1013,9 @@ const debugMessages = ref<Array<{ role: 'user' | 'assistant'; content: string; m
 const drawerMode = ref<'chat' | 'detail'>('chat')
 const detailData = ref<DebugMessageMeta | null>(null)
 const expandedDetailNodes = ref<Set<string>>(new Set())
+// 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：增加迭代容器与轮次的展开状态，供运行详情分组展示；代码来源：AI生成
+const expandedIterations = ref<Set<string>>(new Set())
+const expandedRounds = ref<Set<string>>(new Set())
 const hasRunTrace = ref(false)
 const modelOptions = ref<Array<{ provider: string; modelName: string; label: string; value: string }>>([])
 const expertOptions = ref<Array<{ id: string | number; name: string; description?: string }>>([])
@@ -2029,6 +2061,10 @@ async function openDebug() {
     debugMessages.value = []
     drawerMode.value = 'chat'
     detailData.value = null
+    // 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：重新打开调试时清空迭代分组展开状态；代码来源：AI生成
+    expandedDetailNodes.value = new Set()
+    expandedIterations.value = new Set()
+    expandedRounds.value = new Set()
     debugOpen.value = true
   } catch (e) {
     const reason = (e as Error).message
@@ -2079,15 +2115,212 @@ function detailStatusClass(status: string): string {
   return 'running'
 }
 
+// 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：运行详情按迭代容器与轮次构建分组行模型，使迭代子节点可分轮查看；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-14T07:10:05.098Z；修改原因/内容：分组行增加 hidden 标记，由迭代容器/轮次展开状态驱动显隐；代码来源：AI生成
+interface DetailRow {
+  key: string
+  kind: 'node' | 'iteration' | 'round' | 'child'
+  depth: number
+  exec?: DifyNodeExecution
+  iterationNodeId?: string
+  index?: number
+  children?: DifyNodeExecution[]
+  status?: string
+  elapsedMs?: number | null
+  hidden?: boolean
+}
+
+function isFailedStatus(status?: string | null): boolean {
+  return status === 'FAILED' || status === 'EXCEPTION'
+}
+
+function detailRowTitle(row: DetailRow): string {
+  const nodeId = String(row.exec?.nodeId ?? '')
+  return nodeId === '__orphan__' ? t('difyWorkflow.iterationUnknown') : nodeTitle(nodeId)
+}
+
+function parentIterationOf(nodeId: string): string {
+  const node = nodes.value.find((n) => String(n.id) === String(nodeId))
+  return String(node?.data?.raw?.parentId ?? node?.parentNode ?? '') || '__orphan__'
+}
+
+function aggregateExecutionStatus(children: DifyNodeExecution[]): string {
+  if (!children.length) return 'SKIPPED'
+  if (children.some((c) => isFailedStatus(c.status))) return 'FAILED'
+  if (children.some((c) => c.status === 'SKIPPED')) return 'SKIPPED'
+  if (children.every((c) => c.status === 'SUCCEEDED' || c.status === 'COMPLETED')) return 'SUCCEEDED'
+  return 'RUNNING'
+}
+
+function aggregateExecutionElapsed(children: DifyNodeExecution[], parallel: boolean): number | null {
+  const values = children.map((c) => Number(c.elapsedMs)).filter((v) => Number.isFinite(v))
+  if (!values.length) return null
+  return parallel ? Math.max(...values) : values.reduce((sum, v) => sum + v, 0)
+}
+
+function isParallelIteration(containerId: string): boolean {
+  if (containerId === '__orphan__') return false
+  const node = nodes.value.find((n) => String(n.id) === String(containerId))
+  return Boolean(node?.data?.raw?.data?.is_parallel)
+}
+
+const detailRows = computed<DetailRow[]>(() => {
+  const executions = detailData.value?.executions ?? []
+  if (!executions.length) return []
+  const indexOf = new Map<DifyNodeExecution, number>()
+  executions.forEach((exec, idx) => indexOf.set(exec, idx))
+
+  const groupBuckets = new Map<string, DifyNodeExecution[]>()
+  const topLevel: DifyNodeExecution[] = []
+  executions.forEach((exec) => {
+    if (exec.iterationIndex == null) {
+      topLevel.push(exec)
+      return
+    }
+    const key = `${parentIterationOf(String(exec.nodeId))}#${exec.iterationIndex}`
+    if (!groupBuckets.has(key)) groupBuckets.set(key, [])
+    groupBuckets.get(key)!.push(exec)
+  })
+
+  const roundsByIteration = new Map<string, string[]>()
+  groupBuckets.forEach((_, key) => {
+    const separator = key.lastIndexOf('#')
+    const containerId = key.slice(0, separator)
+    if (!roundsByIteration.has(containerId)) roundsByIteration.set(containerId, [])
+    roundsByIteration.get(containerId)!.push(key)
+  })
+
+  const rows: DetailRow[] = []
+  const appendRounds = (containerId: string, groupKeys: string[]) => {
+    const sorted = [...groupKeys].sort(
+      (a, b) => Number(a.slice(a.lastIndexOf('#') + 1)) - Number(b.slice(b.lastIndexOf('#') + 1)),
+    )
+    sorted.forEach((groupKey) => {
+      const children = groupBuckets.get(groupKey) ?? []
+      const index = Number(groupKey.slice(groupKey.lastIndexOf('#') + 1))
+      const roundKey = `${containerId}#${index}`
+      // 修改人:祝奔；时间：2026-12-14T07:10:05.098Z；修改原因/内容：读取展开集合计算行显隐，使容器与轮次均可点击收起；代码来源：AI生成
+      const iterationExpanded = expandedIterations.value.has(containerId)
+      const roundExpanded = expandedRounds.value.has(roundKey)
+      rows.push({
+        key: `round-${roundKey}`,
+        kind: 'round',
+        depth: 1,
+        iterationNodeId: containerId,
+        index,
+        children,
+        status: aggregateExecutionStatus(children),
+        elapsedMs: aggregateExecutionElapsed(children, isParallelIteration(containerId)),
+        hidden: !iterationExpanded,
+      })
+      children.forEach((child) => {
+        rows.push({
+          key: `${String(child.nodeId)}-${indexOf.get(child)}`,
+          kind: 'child',
+          depth: 2,
+          exec: child,
+          hidden: !iterationExpanded || !roundExpanded,
+        })
+      })
+    })
+  }
+
+  topLevel.forEach((exec) => {
+    const isIteration = exec.nodeType === 'iteration'
+    const containerId = String(exec.nodeId)
+    rows.push({
+      key: `${containerId}-${indexOf.get(exec)}`,
+      kind: isIteration ? 'iteration' : 'node',
+      depth: 0,
+      exec,
+    })
+    if (!isIteration) return
+    appendRounds(containerId, roundsByIteration.get(containerId) ?? [])
+    roundsByIteration.delete(containerId)
+  })
+
+  roundsByIteration.forEach((groupKeys, containerId) => {
+    // 容器执行缺失时仍展示分组，避免历史运行/异常场景丢失子节点记录。
+    rows.push({
+      key: `synthetic-${containerId}`,
+      kind: 'iteration',
+      depth: 0,
+      exec: {
+        id: -1,
+        runId: detailData.value?.runId ?? 0,
+        nodeId: containerId,
+        nodeType: 'iteration',
+        status: aggregateExecutionStatus(groupKeys.flatMap((key) => groupBuckets.get(key) ?? [])),
+      },
+    })
+    appendRounds(containerId, groupKeys)
+  })
+
+  return rows
+})
+
+function isRowExpanded(row: DetailRow): boolean {
+  if (row.kind === 'iteration') return expandedIterations.value.has(String(row.exec?.nodeId ?? ''))
+  return expandedDetailNodes.value.has(row.key)
+}
+
+function toggleDetailRow(row: DetailRow) {
+  if (row.kind === 'iteration') {
+    toggleDetailIteration(String(row.exec?.nodeId ?? ''))
+    return
+  }
+  toggleDetailNode(row.key)
+}
+
+function toggleDetailIteration(containerId: string) {
+  if (!containerId) return
+  const next = new Set(expandedIterations.value)
+  if (next.has(containerId)) next.delete(containerId)
+  else next.add(containerId)
+  expandedIterations.value = next
+}
+
+function toggleDetailRound(containerId: string, index: number) {
+  if (!containerId) return
+  const key = `${containerId}#${index}`
+  const next = new Set(expandedRounds.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedRounds.value = next
+}
+
+// 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：打开运行详情时自动展开失败轮次与失败子节点；代码来源：AI生成
 function openRunDetails(meta?: DebugMessageMeta) {
   if (!meta) return
   detailData.value = meta
   drawerMode.value = 'detail'
   const expanded = new Set<string>()
+  const expandedIter = new Set<string>()
+  const expandedRound = new Set<string>()
   meta.executions.forEach((exec, idx) => {
-    if (exec.status === 'FAILED' || exec.status === 'EXCEPTION') expanded.add(`${exec.nodeId}-${idx}`)
+    const failed = isFailedStatus(exec.status)
+    if (failed) expanded.add(`${exec.nodeId}-${idx}`)
+    if (exec.iterationIndex == null) return
+    const containerId = parentIterationOf(String(exec.nodeId))
+    expandedIter.add(containerId)
+    if (failed) expandedRound.add(`${containerId}#${exec.iterationIndex}`)
+  })
+  // 容器自身失败时展开分组，并把失败轮次展开便于定位原因。
+  meta.executions.forEach((exec) => {
+    if (exec.nodeType !== 'iteration' || exec.iterationIndex != null) return
+    const containerId = String(exec.nodeId)
+    const children = meta.executions.filter(
+      (child) => child.iterationIndex != null && parentIterationOf(String(child.nodeId)) === containerId,
+    )
+    if (!isFailedStatus(exec.status) && !children.some((child) => isFailedStatus(child.status))) return
+    expandedIter.add(containerId)
+    children.filter((child) => isFailedStatus(child.status)).forEach((child) => {
+      expandedRound.add(`${containerId}#${child.iterationIndex}`)
+    })
   })
   expandedDetailNodes.value = expanded
+  expandedIterations.value = expandedIter
+  expandedRounds.value = expandedRound
 }
 
 function toggleDetailNode(key: string) {
@@ -2120,8 +2353,15 @@ function markDebugRunning() {
 /** 按节点状态给画布着色：成功绿、失败红、跳过灰；连线由两端节点状态推导。 */
 function applyRunTrace(executions: DifyNodeExecution[], failedNodeId?: string | null) {
   const statusById = new Map<string, string>()
+  // 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：迭代子节点多次执行时按失败优先聚合状态，避免画布被最后一次成功覆盖；代码来源：AI生成
+  const statusRank: Record<string, number> = { SUCCEEDED: 0, COMPLETED: 0, SKIPPED: 1, RUNNING: 2, EXCEPTION: 3, FAILED: 4 }
   executions.forEach((exec) => {
-    if (exec.status) statusById.set(String(exec.nodeId), String(exec.status))
+    if (!exec.status) return
+    const nodeId = String(exec.nodeId)
+    const previous = statusById.get(nodeId)
+    if (!previous || (statusRank[exec.status] ?? 0) > (statusRank[previous] ?? 0)) {
+      statusById.set(nodeId, exec.status)
+    }
   })
   // 修改人:祝奔；时间：2026-12-14T06:10:42.000Z；修改原因/内容：用新数组回写节点与连线状态，确保 VueFlow 内部 store 同步；代码来源：AI生成
   nodes.value = nodes.value.map((node) => {
@@ -3016,5 +3256,15 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .detail-section pre { margin: 0; padding: 8px; max-height: 180px; overflow: auto; border-radius: 6px; background: var(--mc-bg-muted); color: var(--mc-text-primary); font-family: monospace; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
 .detail-section--error .detail-label { color: #ef4444; }
 .detail-section--error pre { background: rgba(239,68,68,.08); color: #c0392b; }
+/* 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：运行详情迭代分组与轮次层级样式；代码来源：AI生成 */
+.detail-node--iteration { margin-top: 10px; border-color: var(--mc-primary); }
+.detail-node--child { background: var(--mc-bg-elevated); }
+.detail-round { margin-bottom: 6px; border: 1px solid var(--mc-border-light); border-radius: 8px; overflow: hidden; }
+.detail-round--error { border-color: rgba(239,68,68,.5); }
+.detail-round-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 10px; border: 0; background: var(--mc-bg-muted); color: var(--mc-text-primary); cursor: pointer; font-size: 12px; text-align: left; }
+.detail-round-head:hover { background: var(--mc-primary-bg); }
+.detail-round-name { flex: none; font-weight: 600; }
+.detail-round-count { margin-left: auto; flex: none; font-size: 10px; color: var(--mc-text-tertiary); }
+.detail-round-empty { padding: 8px 10px; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 16px; border-radius: 6px; z-index: 3000; }
 </style>

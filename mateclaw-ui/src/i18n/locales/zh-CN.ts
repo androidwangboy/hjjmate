@@ -5086,6 +5086,11 @@ export default {
     failedNode: '失败节点',
     noNodeExecutions: '暂无节点运行记录',
     iteration: '迭代',
+    // 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：运行详情迭代分组展示文案；代码来源：AI生成
+    iterationRound: '第 {n} 次迭代',
+    iterationChildCount: '{count} 个子节点',
+    iterationNoChildren: '本次迭代无子节点运行记录',
+    iterationUnknown: '未知迭代（节点已删除）',
     nodeInputs: '入参',
     nodeOutputs: '出参',
     nodeError: '错误原因',

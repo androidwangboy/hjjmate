@@ -4996,6 +4996,11 @@ export default {
     failedNode: 'Failed node',
     noNodeExecutions: 'No node executions',
     iteration: 'Iteration',
+    // 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：运行详情迭代分组展示文案；代码来源：AI生成
+    iterationRound: 'Iteration {n}',
+    iterationChildCount: '{count} child nodes',
+    iterationNoChildren: 'No child node executions in this iteration',
+    iterationUnknown: 'Unknown iteration (node removed)',
     nodeInputs: 'Inputs',
     nodeOutputs: 'Outputs',
     nodeError: 'Error',

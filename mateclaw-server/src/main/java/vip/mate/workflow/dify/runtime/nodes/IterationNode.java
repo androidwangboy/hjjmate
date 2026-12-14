@@ -73,8 +73,9 @@ public class IterationNode implements DifyNode {
                     context.workspaceId());
             DifyRunResult childResult = childEngine.run();
             for (DifyNodeExecutionRecord record : childResult.nodeExecutions()) {
+                // 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：迭代子节点执行记录透传入参快照，供运行详情查看；代码来源：AI生成
                 childRecords.add(new DifyNodeExecutionRecord(record.nodeId(), record.nodeType(), record.status(),
-                        record.outputs(), record.errorMessage(), record.elapsedMs(), index, record.retryCount()));
+                        record.outputs(), record.errorMessage(), record.elapsedMs(), index, record.retryCount(), record.inputs()));
             }
 
             if (childResult.succeeded()) {
