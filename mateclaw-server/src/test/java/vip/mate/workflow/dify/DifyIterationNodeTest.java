@@ -10,14 +10,21 @@ package vip.mate.workflow.dify;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+// 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：增加并行迭代测试所需的节点输出与并发工具；代码来源：AI生成
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import vip.mate.workflow.dify.runtime.*;
 import vip.mate.workflow.dify.runtime.nodes.DifyNodeRegistries;
 import vip.mate.workflow.dify.service.DifyModelMappingPort;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+// 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：增加并行迭代测试所需的并发工具；代码来源：AI生成
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -101,6 +108,47 @@ class DifyIterationNodeTest {
         assertTrue(result.succeeded(), result.errorMessage());
         assertEquals(3, result.outputs().path("output").size());
         assertTrue(result.outputs().path("output").get(0).isNull());
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：验证最大并行数生效且并行执行后输出与轨迹仍按迭代顺序聚合；代码来源：AI生成
+    @Test
+    void parallelIterationRespectsParallelNumsAndKeepsIndexOrder() throws Exception {
+        JsonNode graph = objectMapper.readTree(graph("probe", "terminated").toString()
+                .replace("\"is_parallel\":false", "\"is_parallel\":true,\"parallel_nums\":2"));
+        AtomicInteger active = new AtomicInteger();
+        CountDownLatch twoConcurrent = new CountDownLatch(1);
+        DifyNode probe = new DifyNode() {
+            @Override public String type() { return "probe"; }
+            @Override public DifyNodeExecutionType executionType() { return DifyNodeExecutionType.EXECUTABLE; }
+            @Override public DifyNodeResult execute(DifyNodeContext context) {
+                if (active.incrementAndGet() >= 2) twoConcurrent.countDown();
+                try {
+                    twoConcurrent.await(1, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    active.decrementAndGet();
+                }
+                ObjectNode outputs = objectMapper.createObjectNode();
+                int index = context.variablePool().get(List.of("iter-1", "index")).value().asInt();
+                outputs.put("output", "ok-" + index);
+                return DifyNodeResult.success(outputs);
+            }
+        };
+        DifyNodeRegistry registry = registryFor(graph, false);
+        registry.register(probe);
+        DifyRunResult result = run(graph, registry);
+
+        assertTrue(result.succeeded(), result.errorMessage());
+        assertEquals(0, twoConcurrent.getCount(), "parallel_nums=2 时应有两个迭代项并发执行");
+        assertEquals(3, result.outputs().path("output").size());
+        assertEquals("ok-0", result.outputs().path("output").get(0).asText());
+        assertEquals("ok-2", result.outputs().path("output").get(2).asText());
+        List<Integer> indexes = result.nodeExecutions().stream()
+                .filter(record -> "template-1".equals(record.nodeId()))
+                .map(DifyNodeExecutionRecord::iterationIndex)
+                .toList();
+        assertEquals(List.of(0, 1, 2), indexes);
     }
 
     private DifyRunResult run(JsonNode graph) throws Exception {

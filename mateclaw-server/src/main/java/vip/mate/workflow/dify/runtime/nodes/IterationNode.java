@@ -19,9 +19,24 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+// 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：引入有界线程池实现迭代项并行执行；代码来源：AI生成
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
-/** iteration 容器节点：每项创建独立变量池副本，从 start_node_id 进入子图顺序执行。 */
+// 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：迭代支持按配置并行执行，更新类说明；代码来源：AI生成
+/** iteration 容器节点：每项创建独立变量池副本，从 start_node_id 进入子图执行；支持按配置串行或有界并行。 */
 public class IterationNode implements DifyNode {
+
+    // 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：单次迭代项执行结果，供串行/并行共用并按 index 保序聚合；代码来源：AI生成
+    private record ItemOutcome(int index, boolean succeeded, JsonNode output,
+                               List<DifyNodeExecutionRecord> records, String errorMessage) {
+    }
+
+    // 迭代项并行上限，避免 parallel_nums 过大导致线程与下游调用被打爆。
+    private static final int MAX_PARALLEL_ITEMS = 10;
 
     private final JsonNode fullGraph;
     private final DifyGraphConfig config;
@@ -62,38 +77,51 @@ public class IterationNode implements DifyNode {
         String errorMode = context.nodeData().path("error_handle_mode").asText("terminated");
         boolean flatten = context.nodeData().path("flatten_output").asBoolean(true);
 
-        int index = 0;
-        for (JsonNode item : iterator.value()) {
-            DifyVariablePool childPool = context.variablePool().copy();
-            childPool.add(List.of(iterationId, "index"), index);
-            childPool.add(List.of(iterationId, "item"), item);
-
-            DifyGraphEngine childEngine = new DifyGraphEngine(childGraph, registry, childPool,
-                    ObjectMapperHolder.MAPPER, config, context.runId(), context.conversationId(),
-                    context.workspaceId());
-            DifyRunResult childResult = childEngine.run();
-            for (DifyNodeExecutionRecord record : childResult.nodeExecutions()) {
-                // 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：迭代子节点执行记录透传入参快照，供运行详情查看；代码来源：AI生成
-                childRecords.add(new DifyNodeExecutionRecord(record.nodeId(), record.nodeType(), record.status(),
-                        record.outputs(), record.errorMessage(), record.elapsedMs(), index, record.retryCount(), record.inputs()));
-            }
-
-            if (childResult.succeeded()) {
-                JsonNode outputSelector = context.nodeData().path("output_selector");
-                if (!outputSelector.isArray() || outputSelector.isEmpty()) {
-                    outputSelector = ObjectMapperHolder.MAPPER.createArrayNode().add(iterationId).add("item");
+        // 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：按 is_parallel/parallel_nums 有界并发执行迭代项，并按 index 保序聚合输出与轨迹；代码来源：AI生成
+        int itemCount = iterator.value().size();
+        boolean parallel = context.nodeData().path("is_parallel").asBoolean(false);
+        int requestedNums = context.nodeData().path("parallel_nums").asInt(1);
+        int parallelNums = Math.max(1, Math.min(requestedNums, Math.min(itemCount, MAX_PARALLEL_ITEMS)));
+        ExecutorService pool = parallel && itemCount > 1 ? Executors.newFixedThreadPool(parallelNums) : null;
+        List<Future<ItemOutcome>> futures = new ArrayList<>();
+        try {
+            int index = 0;
+            for (JsonNode item : iterator.value()) {
+                final int itemIndex = index++;
+                if (pool == null) {
+                    futures.add(CompletableFuture.completedFuture(executeItem(item, itemIndex, iterationId,
+                            childGraph, context.variablePool(), context.nodeData(), context.runId(),
+                            context.conversationId(), context.workspaceId())));
+                } else {
+                    futures.add(pool.submit(() -> executeItem(item, itemIndex, iterationId, childGraph,
+                            context.variablePool(), context.nodeData(), context.runId(),
+                            context.conversationId(), context.workspaceId())));
                 }
-                List<String> outputParts = parts(outputSelector);
-                DifySegment output = resolveOutput(childPool, outputParts);
-                outputs.add(output == null || output.value() == null
-                        ? ObjectMapperHolder.MAPPER.nullNode() : output.value().deepCopy());
-            } else if ("terminated".equals(errorMode)) {
-                return DifyNodeResult.failed("迭代第 " + index + " 项失败: " + childResult.errorMessage(),
-                        "IterationFailed");
-            } else if ("continue-on-error".equals(errorMode)) {
-                outputs.addNull();
             }
-            index++;
+            for (Future<ItemOutcome> future : futures) {
+                ItemOutcome outcome;
+                try {
+                    outcome = future.get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return DifyNodeResult.failed("迭代执行被中断", "IterationInterrupted");
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    return DifyNodeResult.failed("迭代项执行异常: " + cause.getMessage(), "IterationException");
+                }
+                childRecords.addAll(outcome.records());
+                if (outcome.succeeded()) {
+                    outputs.add(outcome.output());
+                } else if ("terminated".equals(errorMode)) {
+                    // 并行模式下所有项已提交；按 index 顺序遇到首个失败即返回，与串行语义一致。
+                    return DifyNodeResult.failed("迭代第 " + outcome.index() + " 项失败: " + outcome.errorMessage(),
+                            "IterationFailed");
+                } else if ("continue-on-error".equals(errorMode)) {
+                    outputs.addNull();
+                }
+            }
+        } finally {
+            if (pool != null) pool.shutdownNow();
         }
 
         JsonNode finalOutput = outputs;
@@ -106,6 +134,36 @@ public class IterationNode implements DifyNode {
         ObjectNode result = context.variablePool().objectNode();
         result.set("output", finalOutput);
         return new DifyNodeResult(DifyNodeResult.Status.SUCCEEDED, result, null, null, null, childRecords);
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：抽出单次迭代项执行逻辑，供串行与并行模式共用并保留入参快照；代码来源：AI生成
+    private ItemOutcome executeItem(JsonNode item, int index, String iterationId, JsonNode childGraph,
+                                    DifyVariablePool parentPool, JsonNode nodeData,
+                                    Long runId, String conversationId, Long workspaceId) {
+        DifyVariablePool childPool = parentPool.copy();
+        childPool.add(List.of(iterationId, "index"), index);
+        childPool.add(List.of(iterationId, "item"), item);
+
+        DifyGraphEngine childEngine = new DifyGraphEngine(childGraph, registry, childPool,
+                ObjectMapperHolder.MAPPER, config, runId, conversationId, workspaceId);
+        DifyRunResult childResult = childEngine.run();
+        List<DifyNodeExecutionRecord> records = new ArrayList<>();
+        for (DifyNodeExecutionRecord record : childResult.nodeExecutions()) {
+            records.add(new DifyNodeExecutionRecord(record.nodeId(), record.nodeType(), record.status(),
+                    record.outputs(), record.errorMessage(), record.elapsedMs(), index, record.retryCount(), record.inputs()));
+        }
+        if (!childResult.succeeded()) {
+            return new ItemOutcome(index, false, null, records, childResult.errorMessage());
+        }
+
+        JsonNode outputSelector = nodeData.path("output_selector");
+        if (!outputSelector.isArray() || outputSelector.isEmpty()) {
+            outputSelector = ObjectMapperHolder.MAPPER.createArrayNode().add(iterationId).add("item");
+        }
+        DifySegment output = resolveOutput(childPool, parts(outputSelector));
+        JsonNode value = output == null || output.value() == null
+                ? ObjectMapperHolder.MAPPER.nullNode() : output.value().deepCopy();
+        return new ItemOutcome(index, true, value, records, null);
     }
 
     private JsonNode buildChildGraph(String iterationId, String startNodeId) {

@@ -1176,7 +1176,8 @@ const NODE_FIELDS: Record<string, NodeField[]> = {
     { key: 'iteratorInput', path: 'iterator_selector', type: 'selector' },
     { key: 'iterationOutput', path: 'output_selector', type: 'selector' },
     { key: 'parallel', path: 'is_parallel', type: 'boolean' },
-    { key: 'parallelNums', path: 'parallel_nums', type: 'number' },
+    // 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：最大并行数限制为 1-10，与服务端并行上限一致；代码来源：AI生成
+    { key: 'parallelNums', path: 'parallel_nums', type: 'number', min: 1, max: 10 },
     { key: 'errorMethod', path: 'error_handle_mode', type: 'select', options: ['continue-on-error', 'abort'] },
     { key: 'flattenOutput', path: 'flatten_output', type: 'boolean' },
   ],
