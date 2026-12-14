@@ -92,6 +92,36 @@ class DifyPublishIsolationTest {
         assertTrue(debugRunGraph.contains("_draftMarker"));
     }
 
+    // 修改人:祝奔；时间：2026-12-14T06:24:39.104Z；修改原因/内容：验证相同内容保存不误报未发布、真实修改置脏、改回线上清除脏标记；代码来源：AI生成
+    @Test
+    void saveDraftMarksDirtyOnlyWhenGraphContentChanges() throws Exception {
+        long workspaceId = 603L;
+        long workflowId = createWorkflow(workspaceId);
+        String originalDraft = workflowMapper.selectById(workflowId).getDraftJson();
+        workflowService.publish(workspaceId, workflowId, null);
+        assertEquals(0, workflowMapper.selectById(workflowId).getDirty());
+
+        DifyWorkflowDraftRequest same = new DifyWorkflowDraftRequest();
+        ObjectNode sameGraph = (ObjectNode) objectMapper.readTree(originalDraft);
+        sameGraph.set("_importDiagnostics", objectMapper.createArrayNode());
+        same.setGraphJson(sameGraph.toString());
+        workflowService.saveDraft(workspaceId, workflowId, same);
+        assertEquals(0, workflowMapper.selectById(workflowId).getDirty());
+
+        DifyWorkflowDraftRequest changed = new DifyWorkflowDraftRequest();
+        ObjectNode changedGraph = (ObjectNode) objectMapper.readTree(originalDraft);
+        ObjectNode firstNode = (ObjectNode) changedGraph.path("workflow").path("graph").path("nodes").get(0);
+        ((ObjectNode) firstNode.path("data")).put("title", "Changed");
+        changed.setGraphJson(changedGraph.toString());
+        workflowService.saveDraft(workspaceId, workflowId, changed);
+        assertEquals(1, workflowMapper.selectById(workflowId).getDirty());
+
+        DifyWorkflowDraftRequest reverted = new DifyWorkflowDraftRequest();
+        reverted.setGraphJson(originalDraft);
+        workflowService.saveDraft(workspaceId, workflowId, reverted);
+        assertEquals(0, workflowMapper.selectById(workflowId).getDirty());
+    }
+
     @Test
     void publishedRunRejectedWhenWorkflowNeverPublished() {
         long workspaceId = 602L;

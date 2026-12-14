@@ -70,6 +70,24 @@ public class DifyVariablePool {
         return copy;
     }
 
+    // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：增加变量池快照，供节点执行记录保存入参上下文；代码来源：AI生成
+    /** 当前变量池快照，按 [命名空间][变量名] 组织；用于调试详情展示节点执行时的入参。 */
+    public ObjectNode snapshot() {
+        ObjectNode root = objectMapper.createObjectNode();
+        variables.forEach((group, nodeMap) -> {
+            ObjectNode groupNode = root.putObject(group);
+            nodeMap.forEach((name, variable) -> {
+                // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：入参快照遮蔽 secret 变量，避免调试详情泄露密钥；代码来源：AI生成
+                JsonNode value = variable.segment().valueType() == DifySegmentType.SECRET
+                        ? objectMapper.getNodeFactory().textNode("***")
+                        : (variable.segment().value() == null
+                            ? NullNode.getInstance() : variable.segment().value().deepCopy());
+                groupNode.set(name, value);
+            });
+        });
+        return root;
+    }
+
     /** 供节点构造输出 JSON 的便捷工厂。 */
     public ObjectNode objectNode() {
         return objectMapper.createObjectNode();

@@ -207,6 +207,8 @@ public class DifyGraphEngine {
         DifyNode handler = registry.get(node.type());
         DifyNodeContext context = new DifyNodeContext(
                 node.id(), node.type(), node.data(), variablePool, runId, conversationId, null, workspaceId);
+        // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：节点执行前快照变量池作为入参，供调试详情展示；代码来源：AI生成
+        JsonNode inputs = variablePool.snapshot();
 
         int maxRetries = retryMax(node.data());
         int retryCount = 0;
@@ -222,7 +224,7 @@ public class DifyGraphEngine {
             String strategy = node.data().path("error_strategy").asText("");
             if (strategy.isBlank()) {
                 status = "FAILED";
-                return abortOutcome(node, result, status, retryCount, start);
+                return abortOutcome(node, result, status, retryCount, start, inputs);
             }
             if ("default-value".equals(strategy)) {
                 result = DifyNodeResult.success(defaultValueOutputs(node.data()));
@@ -234,7 +236,7 @@ public class DifyGraphEngine {
                 result = DifyNodeResult.success(outputs, "fail-branch");
                 status = "EXCEPTION";
             } else {
-                return abortOutcome(node, result, "FAILED", retryCount, start);
+                return abortOutcome(node, result, "FAILED", retryCount, start, inputs);
             }
         } else {
             status = result.status() == DifyNodeResult.Status.SKIPPED ? "SKIPPED" : "SUCCEEDED";
@@ -242,14 +244,15 @@ public class DifyGraphEngine {
 
         DifyNodeExecutionRecord record = new DifyNodeExecutionRecord(
                 node.id(), node.type(), status, result.outputs(), result.errorMessage(),
-                System.currentTimeMillis() - start, null, retryCount);
+                System.currentTimeMillis() - start, null, retryCount, inputs);
         return new Outcome(node, result, record, false, null);
     }
 
-    private Outcome abortOutcome(GNode node, DifyNodeResult result, String status, int retries, long start) {
+    private Outcome abortOutcome(GNode node, DifyNodeResult result, String status, int retries,
+                                 long start, JsonNode inputs) {
         DifyNodeExecutionRecord record = new DifyNodeExecutionRecord(
                 node.id(), node.type(), status, null, result.errorMessage(),
-                System.currentTimeMillis() - start, null, retries);
+                System.currentTimeMillis() - start, null, retries, inputs);
         return new Outcome(node, result, record, true,
                 "节点 " + node.id() + " 失败且无可用错误策略: " + result.errorMessage());
     }

@@ -1808,13 +1808,29 @@ export interface DifyModelMapping {
 }
 
 // 修改人:祝奔；时间：2026-12-09T09:52:16.338Z；修改原因/内容：增加 Dify 工作流调试运行接口；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行响应增加总耗时，并明确节点轨迹类型供调试详情展示；代码来源：AI生成
+export interface DifyNodeExecution {
+  id: number
+  runId: number
+  nodeId: string
+  nodeType?: string | null
+  iterationIndex?: number | null
+  status: string
+  inputJson?: string | null
+  outputJson?: string | null
+  errorMessage?: string | null
+  elapsedMs?: number | null
+  createTime?: string | null
+}
+
 export interface DifyRunExecutionResponse {
   runId: number
   state: string
   errorMessage?: string | null
   failedNodeId?: string | null
   outputJson?: string | null
-  nodeExecutions?: Array<Record<string, unknown>>
+  nodeExecutions?: DifyNodeExecution[]
+  elapsedMs?: number | null
 }
 
 /** Dify 通道独立于现有 workflowApi；两者不共用表、不改彼此行为。 */

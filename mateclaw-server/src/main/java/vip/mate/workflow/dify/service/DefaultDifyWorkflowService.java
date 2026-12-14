@@ -38,6 +38,7 @@ import vip.mate.workflow.dify.runtime.*;
 import vip.mate.workflow.dify.runtime.nodes.DifyNodeRegistries;
 import vip.mate.workflow.runtime.PayloadStore;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -335,6 +336,7 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         return difyDslExporter.export(entity.getDraftJson());
     }
 
+    // 修改人:祝奔；时间：2026-12-14T06:24:39.104Z；修改原因/内容：保存草稿时按图内容判断是否真有未发布修改，避免调试/重复保存误报；代码来源：AI生成
     @Override
     @Transactional
     public DifyWorkflowEntity saveDraft(long workspaceId, long id, DifyWorkflowDraftRequest request) {
@@ -342,13 +344,55 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         if (entity == null) {
             return null;
         }
-        entity.setDraftJson(request.getGraphJson());
+        String incoming = request.getGraphJson();
+        // 内容与当前生效版本一致时仅清除可能残留的脏标记，不改动草稿正文与最后修改人。
+        if (sameGraphContent(graphBaseline(entity), incoming)) {
+            if (!Integer.valueOf(0).equals(entity.getDirty())) {
+                entity.setDirty(0);
+                workflowMapper.updateById(entity);
+            }
+            return entity;
+        }
+        entity.setDraftJson(incoming);
         entity.setImportedDslVersion(request.getImportedDslVersion());
-        // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：保存草稿标记为未发布修改，已发布快照保持不变；代码来源：AI生成
         entity.setDirty(1);
         entity.setUpdatedBy(currentUsername());
         workflowMapper.updateById(entity);
         return entity;
+    }
+
+    /** 已发布以线上修订图为基准，未发布则以当前草稿为基准。 */
+    private String graphBaseline(DifyWorkflowEntity entity) {
+        if (entity.getLatestRevisionId() != null) {
+            DifyWorkflowRevisionEntity revision = revisionMapper.selectById(entity.getLatestRevisionId());
+            if (revision != null && revision.getGraphJson() != null) return revision.getGraphJson();
+        }
+        return entity.getDraftJson();
+    }
+
+    /** 剔除瞬态诊断字段、补齐默认句柄后做结构化比较；键顺序与格式差异不影响结果。 */
+    private boolean sameGraphContent(String left, String right) {
+        if (left == null || right == null) return left == null && right == null;
+        if (left.equals(right)) return true;
+        try {
+            return canonicalGraph(objectMapper.readTree(left)).equals(canonicalGraph(objectMapper.readTree(right)));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private JsonNode canonicalGraph(JsonNode source) {
+        JsonNode root = source.deepCopy();
+        if (root instanceof ObjectNode object) object.remove("_importDiagnostics");
+        JsonNode edges = root.path("workflow").path("graph").path("edges");
+        if (edges.isArray()) {
+            edges.forEach(edge -> {
+                if (!(edge instanceof ObjectNode object)) return;
+                if (object.path("sourceHandle").asText("").isBlank()) object.put("sourceHandle", "source");
+                if (object.path("targetHandle").asText("").isBlank()) object.put("targetHandle", "target");
+            });
+        }
+        return root;
     }
 
     @Override
@@ -566,7 +610,20 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             output = payloadStore.readString(run.getOutputRef());
         }
         return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
-                null, output, executions);
+                null, output, executions, elapsedMs(run, executions));
+    }
+
+    // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：按起止时间计算运行总耗时，缺失时退化为节点耗时求和；代码来源：AI生成
+    private Long elapsedMs(DifyWorkflowRunEntity run, List<DifyNodeExecutionEntity> executions) {
+        if (run.getStartedAt() != null && run.getCompletedAt() != null) {
+            long ms = Duration.between(run.getStartedAt(), run.getCompletedAt()).toMillis();
+            if (ms >= 0) return ms;
+        }
+        long sum = 0;
+        for (DifyNodeExecutionEntity execution : executions) {
+            sum += execution.getElapsedMs() == null ? 0 : execution.getElapsedMs();
+        }
+        return sum;
     }
 
     private DifyRunExecutionResponse execute(DifyWorkflowRunEntity run, DifyRunContext context,
@@ -597,7 +654,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
                 entity.setNodeId(record.nodeId());
                 entity.setNodeType(record.nodeType());
                 entity.setStatus(record.status());
-                entity.setInputJson(null);
+                // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：持久化节点入参快照，供调试详情查看；代码来源：AI生成
+                entity.setInputJson(record.inputs() == null ? null : record.inputs().toString());
                 entity.setOutputJson(record.outputs() == null ? null : record.outputs().toString());
                 entity.setErrorMessage(record.errorMessage());
                 entity.setElapsedMs(record.elapsedMs());
@@ -615,15 +673,18 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             runMapper.updateById(run);
 
             writeConversationVariables(run, pool);
+            List<DifyNodeExecutionEntity> executions = nodeExecutions(run.getId());
             return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
-                    result.failedNodeId(), payloadStore.readString(run.getOutputRef()), nodeExecutions(run.getId()));
+                    result.failedNodeId(), payloadStore.readString(run.getOutputRef()),
+                    executions, elapsedMs(run, executions));
         } catch (Exception e) {
             run.setState("FAILED");
             run.setErrorMessage(e.getMessage());
             run.setCompletedAt(LocalDateTime.now());
             runMapper.updateById(run);
+            List<DifyNodeExecutionEntity> executions = nodeExecutions(run.getId());
             return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
-                    startNodeId, null, nodeExecutions(run.getId()));
+                    startNodeId, null, executions, elapsedMs(run, executions));
         }
     }
 

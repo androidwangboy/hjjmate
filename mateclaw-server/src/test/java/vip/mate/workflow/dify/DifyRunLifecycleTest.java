@@ -56,6 +56,12 @@ class DifyRunLifecycleTest {
         assertNotNull(result.runId());
         assertTrue(result.outputJson().contains("hello"));
         assertEquals(2, result.nodeExecutions().size());
+        // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：断言节点入参快照与运行总耗时随调试结果返回；代码来源：AI生成
+        var startExecution = result.nodeExecutions().get(0);
+        assertNotNull(startExecution.getInputJson());
+        assertTrue(startExecution.getInputJson().contains("sys"));
+        assertNotNull(result.elapsedMs());
+        assertTrue(result.elapsedMs() >= 0);
         assertEquals("COMPLETED", runMapper.selectById(result.runId()).getState());
 
         List<DifyConversationStateEntity> states = conversationStateMapper.selectList(

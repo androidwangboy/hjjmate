@@ -70,6 +70,8 @@ export interface DifyNodeData {
   nodeType: string
   branchHandles: string[]
   raw: DifyRawNode
+  // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：增加调试运行状态，仅用于画布着色不写入草稿；代码来源：AI生成
+  runStatus?: string
 }
 
 /** 自定义节点把尺寸变更交给画布视图处理，persist 为 true 时同步写入草稿 JSON。 */

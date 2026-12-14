@@ -167,6 +167,8 @@
                 <button class="btn-ghost" :disabled="busy" @click="saveDraft">{{ t('difyWorkflow.save') }}</button>
                 <button class="btn-ghost" :disabled="busy" @click="compile">{{ t('difyWorkflow.compile') }}</button>
                 <button class="btn-ghost" :disabled="busy" @click="openDebug">{{ t('difyWorkflow.debug') }}</button>
+                <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：有调试轨迹时允许清除画布运行标记；代码来源：AI生成 -->
+                <button v-if="hasRunTrace" class="btn-ghost" @click="clearRunTrace">{{ t('difyWorkflow.clearTrace') }}</button>
                 <!-- 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：新增发布按钮，将编译通过的草稿固化为线上版本；代码来源：AI生成 -->
                 <button class="btn-primary" :disabled="busy || !selected?.draftJson" @click="openPublish">{{ t('difyWorkflow.publish') }}</button>
                 <button class="btn-ghost" :disabled="busy" @click="exportDsl">{{ t('difyWorkflow.export') }}</button>
@@ -762,42 +764,103 @@
     <div v-if="debugOpen" class="debug-backdrop" @click.self="debugOpen = false">
       <aside class="debug-drawer" @click.stop>
         <div class="debug-header">
-          <div>
-            <div class="debug-title">{{ t('difyWorkflow.debugTitle') }}</div>
-            <div class="debug-hint">{{ t('difyWorkflow.debugHint') }}</div>
+          <div class="debug-header-main">
+            <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：调试抽屉支持在对话与运行详情间切换；代码来源：AI生成 -->
+            <button v-if="drawerMode === 'detail'" class="debug-back-btn" :title="t('difyWorkflow.backToDebug')" @click="drawerMode = 'chat'">←</button>
+            <div>
+              <div class="debug-title">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailTitle') : t('difyWorkflow.debugTitle') }}</div>
+              <div class="debug-hint">{{ drawerMode === 'detail' ? t('difyWorkflow.runDetailHint') : t('difyWorkflow.debugHint') }}</div>
+            </div>
           </div>
           <button class="btn-ghost" @click="debugOpen = false">✕</button>
         </div>
-        <div class="debug-chat">
-          <div v-for="(message, i) in debugMessages" :key="i" class="debug-message" :class="message.role">
-            <div class="debug-role">{{ message.role === 'user' ? 'User' : 'Assistant' }}</div>
-            <pre>{{ message.content }}</pre>
+        <template v-if="drawerMode === 'chat'">
+          <div class="debug-chat">
+            <div v-for="(message, i) in debugMessages" :key="i" class="debug-message" :class="message.role">
+              <div class="debug-role">{{ message.role === 'user' ? 'User' : 'Assistant' }}</div>
+              <pre>{{ message.content }}</pre>
+              <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：结果下方展示总耗时与详情入口；代码来源：AI生成 -->
+              <div v-if="message.meta" class="debug-message-meta">
+                <span>{{ t('difyWorkflow.totalElapsed') }}: {{ formatDuration(message.meta.elapsedMs) }}</span>
+                <button class="debug-detail-btn" :title="t('difyWorkflow.runDetails')" @click="openRunDetails(message.meta)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                </button>
+              </div>
+            </div>
+            <div v-if="debugRunning" class="debug-message assistant">
+              <div class="debug-role">Assistant</div>
+              <pre>{{ t('difyWorkflow.debugRunning') }}</pre>
+            </div>
           </div>
-          <div v-if="debugRunning" class="debug-message assistant">
-            <div class="debug-role">Assistant</div>
-            <pre>{{ t('difyWorkflow.debugRunning') }}</pre>
+          <div class="debug-form">
+            <div v-if="!debugVariables.length" class="diag-empty">{{ t('difyWorkflow.debugNoVariables') }}</div>
+            <label v-for="v in debugVariables" :key="String(v.variable)" class="field">
+              <span>{{ v.label || v.variable }}</span>
+              <input
+                v-if="v.type !== 'number'"
+                v-model="debugInputs[String(v.variable)]"
+                :placeholder="String(v.variable)"
+              />
+              <input
+                v-else
+                v-model.number="debugInputs[String(v.variable)]"
+                type="number"
+                :placeholder="String(v.variable)"
+              />
+            </label>
+            <div class="debug-actions">
+              <button class="btn-ghost" @click="debugOpen = false">{{ t('difyWorkflow.cancel') }}</button>
+              <button class="btn-primary" :disabled="debugRunning" @click="sendDebug">{{ t('difyWorkflow.debugSend') }}</button>
+            </div>
           </div>
-        </div>
-        <div class="debug-form">
-          <div v-if="!debugVariables.length" class="diag-empty">{{ t('difyWorkflow.debugNoVariables') }}</div>
-          <label v-for="v in debugVariables" :key="String(v.variable)" class="field">
-            <span>{{ v.label || v.variable }}</span>
-            <input
-              v-if="v.type !== 'number'"
-              v-model="debugInputs[String(v.variable)]"
-              :placeholder="String(v.variable)"
-            />
-            <input
-              v-else
-              v-model.number="debugInputs[String(v.variable)]"
-              type="number"
-              :placeholder="String(v.variable)"
-            />
-          </label>
-          <div class="debug-actions">
-            <button class="btn-ghost" @click="debugOpen = false">{{ t('difyWorkflow.cancel') }}</button>
-            <button class="btn-primary" :disabled="debugRunning" @click="sendDebug">{{ t('difyWorkflow.debugSend') }}</button>
-          </div>
+        </template>
+
+        <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行详情视图，逐节点展示入参、出参、耗时与错误原因；代码来源：AI生成 -->
+        <div v-else class="debug-detail">
+          <div v-if="!detailData" class="diag-empty">{{ t('difyWorkflow.noRunDetails') }}</div>
+          <template v-else>
+            <div class="detail-summary">
+              <div><span>{{ t('difyWorkflow.runState') }}</span><b :class="detailData.state === 'COMPLETED' ? 'ok' : 'error'">{{ detailData.state }}</b></div>
+              <div><span>{{ t('difyWorkflow.totalElapsed') }}</span><b>{{ formatDuration(detailData.elapsedMs) }}</b></div>
+              <div v-if="detailData.failedNodeId">
+                <span>{{ t('difyWorkflow.failedNode') }}</span>
+                <b class="error">{{ nodeTitle(detailData.failedNodeId) }}</b>
+              </div>
+            </div>
+            <div v-if="!detailData.executions.length" class="diag-empty">{{ t('difyWorkflow.noNodeExecutions') }}</div>
+            <div
+              v-for="(exec, idx) in detailData.executions"
+              :key="`${exec.nodeId}-${idx}`"
+              class="detail-node"
+              :class="{ 'detail-node--error': exec.status === 'FAILED' || exec.status === 'EXCEPTION' }"
+            >
+              <button class="detail-node-head" @click="toggleDetailNode(`${exec.nodeId}-${idx}`)">
+                <span class="detail-status" :class="detailStatusClass(exec.status)">{{ detailStatusText(exec.status) }}</span>
+                <span class="detail-node-name">{{ nodeTitle(exec.nodeId) }}</span>
+                <span class="detail-node-type">{{ exec.nodeType }}</span>
+                <span class="detail-node-time">{{ formatDuration(exec.elapsedMs) }}</span>
+                <span class="detail-chevron">{{ expandedDetailNodes.has(`${exec.nodeId}-${idx}`) ? '▾' : '▸' }}</span>
+              </button>
+              <div v-if="expandedDetailNodes.has(`${exec.nodeId}-${idx}`)" class="detail-node-body">
+                <div v-if="exec.iterationIndex != null" class="detail-section">
+                  <span class="detail-label">{{ t('difyWorkflow.iteration') }}</span>
+                  <span>#{{ exec.iterationIndex + 1 }}</span>
+                </div>
+                <div class="detail-section">
+                  <span class="detail-label">{{ t('difyWorkflow.nodeInputs') }}</span>
+                  <pre>{{ formatTraceJson(exec.inputJson) }}</pre>
+                </div>
+                <div class="detail-section">
+                  <span class="detail-label">{{ t('difyWorkflow.nodeOutputs') }}</span>
+                  <pre>{{ formatTraceJson(exec.outputJson) }}</pre>
+                </div>
+                <div v-if="exec.errorMessage" class="detail-section detail-section--error">
+                  <span class="detail-label">{{ t('difyWorkflow.nodeError') }}</span>
+                  <pre>{{ exec.errorMessage }}</pre>
+                </div>
+              </div>
+            </div>
+          </template>
         </div>
       </aside>
     </div>
@@ -844,6 +907,7 @@ import {
   type McpToolDescriptor,
   type DifyCompileResult,
   type DifyImportDiagnostic,
+  type DifyNodeExecution,
   type DifyPublishedWorkflow,
   type DifyRunExecutionResponse,
   type DifyWorkflowSummary,
@@ -907,8 +971,20 @@ const publishNote = ref('')
 const publishedInfo = ref<DifyPublishedWorkflow | null>(null)
 const debugOpen = ref(false)
 const debugRunning = ref(false)
+// 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：增加运行详情状态、耗时展示与画布标记状态；代码来源：AI生成
+interface DebugMessageMeta {
+  runId: number
+  state: string
+  elapsedMs?: number | null
+  failedNodeId?: string | null
+  executions: DifyNodeExecution[]
+}
 const debugInputs = ref<Record<string, any>>({})
-const debugMessages = ref<Array<{ role: 'user' | 'assistant'; content: string }>>([])
+const debugMessages = ref<Array<{ role: 'user' | 'assistant'; content: string; meta?: DebugMessageMeta }>>([])
+const drawerMode = ref<'chat' | 'detail'>('chat')
+const detailData = ref<DebugMessageMeta | null>(null)
+const expandedDetailNodes = ref<Set<string>>(new Set())
+const hasRunTrace = ref(false)
 const modelOptions = ref<Array<{ provider: string; modelName: string; label: string; value: string }>>([])
 const expertOptions = ref<Array<{ id: string | number; name: string; description?: string }>>([])
 // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：加载当前项目知识库列表供知识检索节点单选；代码来源：AI生成
@@ -1846,6 +1922,8 @@ async function confirmImport() {
 }
 
 watch(draftJson, (value) => {
+  // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：草稿变化后清除过期运行标记，避免状态与画布不匹配；代码来源：AI生成
+  if (hasRunTrace.value) clearRunTrace()
   const parsed = buildGraph(value)
   nodes.value = parsed.nodes
   edges.value = parsed.edges
@@ -1864,10 +1942,11 @@ watch(selectedNode, (node) => {
 async function persistDraft() {
   if (!selected.value) throw new Error(t('difyWorkflow.errors.saveFailed'))
   const graphJson = graphToJson(nodes.value, edges.value, draftJson.value)
-  await difyWorkflowApi.saveDraft(selected.value.id, graphJson, selected.value.importedDslVersion ?? undefined)
+  const res = await difyWorkflowApi.saveDraft(selected.value.id, graphJson, selected.value.importedDslVersion ?? undefined)
   draftJson.value = graphJson
-  // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：本地同步未发布标记，保存后立即刷新状态徽标；代码来源：AI生成
-  selected.value.dirty = 1
+  // 修改人:祝奔；时间：2026-12-14T06:24:39.104Z；修改原因/内容：dirty 以后端图内容比较结果为准，避免调试/重复保存误报；代码来源：AI生成
+  const saved = res.data as DifyWorkflowSummary | null
+  if (saved?.dirty != null) selected.value.dirty = saved.dirty
 }
 
 async function saveDraft() {
@@ -1945,8 +2024,11 @@ async function openDebug() {
       const name = String(v.variable ?? '')
       if (name) inputs[name] = v.default ?? ''
     })
+    // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：重新打开调试抽屉时回到对话视图；代码来源：AI生成
     debugInputs.value = inputs
     debugMessages.value = []
+    drawerMode.value = 'chat'
+    detailData.value = null
     debugOpen.value = true
   } catch (e) {
     const reason = (e as Error).message
@@ -1965,20 +2047,156 @@ function formatDebugContent(value: any): string {
   return JSON.stringify(value ?? {}, null, 2)
 }
 
+// 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行详情格式化、耗时展示与详情抽屉切换；代码来源：AI生成
+function formatDuration(ms?: number | null): string {
+  if (ms == null || !Number.isFinite(Number(ms))) return '—'
+  const value = Number(ms)
+  return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(2)} s`
+}
+
+function formatTraceJson(value?: string | null): string {
+  if (value == null || String(value).trim() === '') return '—'
+  return formatDebugContent(value)
+}
+
+function nodeTitle(nodeId: string): string {
+  const node = nodes.value.find((n) => String(n.id) === String(nodeId))
+  return String(node?.data?.title ?? node?.data?.raw?.data?.title ?? nodeId)
+}
+
+function detailStatusText(status: string): string {
+  const marks: Record<string, string> = {
+    SUCCEEDED: '✓', COMPLETED: '✓', FAILED: '!', EXCEPTION: '!', SKIPPED: '–', RUNNING: '…',
+  }
+  return marks[status] ?? '?'
+}
+
+function detailStatusClass(status: string): string {
+  if (status === 'SUCCEEDED' || status === 'COMPLETED') return 'ok'
+  if (status === 'FAILED') return 'error'
+  if (status === 'EXCEPTION') return 'warning'
+  if (status === 'SKIPPED') return 'muted'
+  return 'running'
+}
+
+function openRunDetails(meta?: DebugMessageMeta) {
+  if (!meta) return
+  detailData.value = meta
+  drawerMode.value = 'detail'
+  const expanded = new Set<string>()
+  meta.executions.forEach((exec, idx) => {
+    if (exec.status === 'FAILED' || exec.status === 'EXCEPTION') expanded.add(`${exec.nodeId}-${idx}`)
+  })
+  expandedDetailNodes.value = expanded
+}
+
+function toggleDetailNode(key: string) {
+  const next = new Set(expandedDetailNodes.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedDetailNodes.value = next
+}
+
+// 修改人:祝奔；时间：2026-12-14T06:10:42.000Z；修改原因/内容：显式同步运行状态到 VueFlow 内部 store，避免仅依赖数组监听时序；代码来源：AI生成
+function syncNodeStatusToFlow() {
+  nodes.value.forEach((node) => {
+    flowRef.value?.updateNodeData?.(String(node.id), { runStatus: node.data?.runStatus ?? undefined })
+  })
+}
+
+// 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：调试期间把节点标为运行中、连线标为蓝色脉冲；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-14T06:10:42.000Z；修改原因/内容：VueFlow 只监听 nodes/edges 数组引用与长度，改为替换数组以触发内部 store 更新；代码来源：AI生成
+function markDebugRunning() {
+  nodes.value = nodes.value.map((node) => ({ ...node, data: { ...node.data, runStatus: 'RUNNING' } }))
+  edges.value = edges.value.map((edge) => ({
+    ...edge,
+    style: { stroke: '#3b82f6', strokeWidth: 2 },
+    animated: true,
+  }))
+  syncNodeStatusToFlow()
+  hasRunTrace.value = true
+}
+
+/** 按节点状态给画布着色：成功绿、失败红、跳过灰；连线由两端节点状态推导。 */
+function applyRunTrace(executions: DifyNodeExecution[], failedNodeId?: string | null) {
+  const statusById = new Map<string, string>()
+  executions.forEach((exec) => {
+    if (exec.status) statusById.set(String(exec.nodeId), String(exec.status))
+  })
+  // 修改人:祝奔；时间：2026-12-14T06:10:42.000Z；修改原因/内容：用新数组回写节点与连线状态，确保 VueFlow 内部 store 同步；代码来源：AI生成
+  nodes.value = nodes.value.map((node) => {
+    const id = String(node.id)
+    const status = statusById.get(id) ?? (failedNodeId != null && id === String(failedNodeId) ? 'FAILED' : undefined)
+    const data = { ...node.data }
+    if (status) data.runStatus = status
+    else delete data.runStatus
+    return { ...node, data }
+  })
+  edges.value = edges.value.map((edge) => {
+    const sourceStatus = statusById.get(String(edge.source)) ?? ''
+    const targetStatus = statusById.get(String(edge.target)) ?? ''
+    let stroke = 'var(--mc-border)'
+    let strokeWidth = 2
+    let animated = false
+    if (sourceStatus === 'FAILED' || targetStatus === 'FAILED' || targetStatus === 'EXCEPTION') {
+      stroke = '#ef4444'
+      strokeWidth = 3
+    } else if (sourceStatus === 'SUCCEEDED' && targetStatus === 'SUCCEEDED') {
+      stroke = '#22c55e'
+      strokeWidth = 3
+      animated = true
+    } else if (sourceStatus === 'SKIPPED' || targetStatus === 'SKIPPED') {
+      stroke = 'var(--mc-border-light)'
+      strokeWidth = 1.5
+    }
+    return { ...edge, style: { stroke, strokeWidth }, animated }
+  })
+  syncNodeStatusToFlow()
+  hasRunTrace.value = true
+}
+
+function clearRunTrace() {
+  // 修改人:祝奔；时间：2026-12-14T06:10:42.000Z；修改原因/内容：清除标记时同样替换数组，避免残留运行状态；代码来源：AI生成
+  nodes.value = nodes.value.map((node) => {
+    const data = { ...node.data }
+    delete data.runStatus
+    return { ...node, data }
+  })
+  edges.value = edges.value.map((edge) => ({
+    ...edge,
+    style: { stroke: 'var(--mc-border)', strokeWidth: 2 },
+    animated: false,
+  }))
+  syncNodeStatusToFlow()
+  hasRunTrace.value = false
+}
+
 async function sendDebug() {
   if (!selected.value || debugRunning.value) return
   const inputs = { ...debugInputs.value }
   debugMessages.value.push({ role: 'user', content: formatDebugContent(inputs) })
   debugRunning.value = true
+  markDebugRunning()
   try {
     // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：调试发送走草稿运行端点，与正式发布版本隔离；代码来源：AI生成
     const res = await difyWorkflowApi.debugRun(selected.value.id, { inputsJson: JSON.stringify(inputs) })
     const result = res.data as unknown as DifyRunExecutionResponse
+    const executions = result?.nodeExecutions ?? []
+    const meta: DebugMessageMeta = {
+      runId: result?.runId ?? 0,
+      state: result?.state ?? 'FAILED',
+      elapsedMs: result?.elapsedMs ?? null,
+      failedNodeId: result?.failedNodeId ?? null,
+      executions,
+    }
+    // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行返回后按真实节点状态着色并保存详情数据；代码来源：AI生成
+    applyRunTrace(executions, meta.failedNodeId)
     const content = result?.state === 'FAILED'
       ? `${t('difyWorkflow.debugFailed')}: ${result.errorMessage ?? ''}`
       : formatDebugContent(result?.outputJson ?? result)
-    debugMessages.value.push({ role: 'assistant', content })
+    debugMessages.value.push({ role: 'assistant', content, meta })
   } catch (e) {
+    clearRunTrace()
     debugMessages.value.push({ role: 'assistant', content: `${t('difyWorkflow.debugFailed')}: ${(e as Error).message}` })
   } finally {
     debugRunning.value = false
@@ -2765,5 +2983,38 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .debug-message pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: monospace; font-size: 12px; color: var(--mc-text-primary); }
 .debug-form { border-top: 1px solid var(--mc-border-light); padding: 10px 0 12px; max-height: 46%; overflow: auto; }
 .debug-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px 0; }
+/* 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：调试详情抽屉与耗时/详情按钮样式；代码来源：AI生成 */
+.debug-header-main { display: flex; align-items: flex-start; gap: 8px; }
+.debug-back-btn { flex: none; width: 26px; height: 26px; border: 1px solid var(--mc-border-light); border-radius: 8px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; font-size: 14px; line-height: 1; }
+.debug-back-btn:hover { color: var(--mc-primary); border-color: var(--mc-primary); }
+.debug-message-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--mc-border-light); font-size: 11px; color: var(--mc-text-tertiary); }
+.debug-detail-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--mc-border-light); border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-secondary); cursor: pointer; }
+.debug-detail-btn:hover { color: var(--mc-primary); border-color: var(--mc-primary); }
+.debug-detail { flex: 1; overflow: auto; padding: 12px; }
+.detail-summary { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--mc-border-light); border-radius: 10px; background: var(--mc-bg-muted); font-size: 12px; }
+.detail-summary > div { display: flex; justify-content: space-between; gap: 10px; }
+.detail-summary span { color: var(--mc-text-tertiary); }
+.detail-summary b.ok { color: #22c55e; }
+.detail-summary b.error { color: #ef4444; }
+.detail-node { margin-bottom: 8px; border: 1px solid var(--mc-border-light); border-radius: 8px; overflow: hidden; }
+.detail-node--error { border-color: rgba(239,68,68,.5); }
+.detail-node-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; border: 0; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; font-size: 12px; text-align: left; }
+.detail-node-head:hover { background: var(--mc-bg-muted); }
+.detail-status { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 800; }
+.detail-status.ok { background: #22c55e; }
+.detail-status.error { background: #ef4444; }
+.detail-status.warning { background: #f59e0b; }
+.detail-status.muted { background: #999; }
+.detail-status.running { background: #3b82f6; }
+.detail-node-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.detail-node-type { flex: none; font-size: 10px; color: var(--mc-text-tertiary); }
+.detail-node-time { flex: none; font-size: 10px; color: var(--mc-text-secondary); font-variant-numeric: tabular-nums; }
+.detail-chevron { flex: none; color: var(--mc-text-tertiary); }
+.detail-node-body { padding: 4px 10px 10px; border-top: 1px solid var(--mc-border-light); }
+.detail-section { margin-top: 8px; }
+.detail-label { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 600; color: var(--mc-text-secondary); }
+.detail-section pre { margin: 0; padding: 8px; max-height: 180px; overflow: auto; border-radius: 6px; background: var(--mc-bg-muted); color: var(--mc-text-primary); font-family: monospace; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
+.detail-section--error .detail-label { color: #ef4444; }
+.detail-section--error pre { background: rgba(239,68,68,.08); color: #c0392b; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 16px; border-radius: 6px; z-index: 3000; }
 </style>

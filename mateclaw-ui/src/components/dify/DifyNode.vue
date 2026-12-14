@@ -8,7 +8,7 @@
   <!-- 修改人:祝奔；时间：2026-12-11T01:49:06.967Z；修改原因/内容：专家节点摘要显示已选专家名并补充图标配色；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点摘要显示已选知识库并补充图标配色；代码来源：AI生成 -->
   <!-- 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：MCP 节点显示连接与方法摘要并补充图标配色；代码来源：AI生成 -->
-  <div ref="rootEl" class="dify-node" :class="[`dify-${data.nodeType}`, { 'is-selected': selected }]">
+  <div ref="rootEl" class="dify-node" :class="[`dify-${data.nodeType}`, { 'is-selected': selected, ...runStatusClasses }]">
     <!-- 迭代容器：只画外框和标题，子节点由 Vue Flow 按 parentNode 定位在容器内部 -->
     <template v-if="data.nodeType === 'iteration'">
       <Handle id="target" type="target" :position="Position.Left" class="dify-handle dify-handle-target dify-handle-container" />
@@ -41,6 +41,8 @@
       <div class="dify-node-inner">
         <div class="dify-node-header">
           <div class="dify-node-icon">{{ iconLetter }}</div>
+          <!-- 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：节点右上角显示运行状态标记；代码来源：AI生成 -->
+          <span v-if="runStatusMark" class="dify-run-badge" :class="`dify-run-badge--${runStatusMark.cls}`">{{ runStatusMark.text }}</span>
           <div class="dify-node-heading">
             <div class="dify-node-title" :title="data.title">{{ data.title }}</div>
             <div class="dify-node-type">{{ typeLabel }}</div>
@@ -99,6 +101,28 @@ const data = computed(() => props.data)
 const selected = computed(() => props.selected)
 const branchHandles = computed(() => data.value.branchHandles ?? [])
 const resizable = computed(() => data.value.nodeType !== 'iteration-start')
+
+// 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：按调试运行结果计算节点状态样式与角标；代码来源：AI生成
+const runStatusClasses = computed(() => {
+  const status = String(data.value.runStatus ?? '')
+  return {
+    'run-succeeded': status === 'SUCCEEDED' || status === 'COMPLETED',
+    'run-failed': status === 'FAILED',
+    'run-exception': status === 'EXCEPTION',
+    'run-skipped': status === 'SKIPPED',
+    'run-running': status === 'RUNNING',
+  }
+})
+
+const runStatusMark = computed<{ text: string; cls: string } | null>(() => {
+  const status = String(data.value.runStatus ?? '')
+  if (status === 'SUCCEEDED' || status === 'COMPLETED') return { text: '✓', cls: 'ok' }
+  if (status === 'FAILED') return { text: '!', cls: 'error' }
+  if (status === 'EXCEPTION') return { text: '!', cls: 'warning' }
+  if (status === 'SKIPPED') return { text: '–', cls: 'muted' }
+  if (status === 'RUNNING') return { text: '…', cls: 'running' }
+  return null
+})
 
 function requestAddChild() {
   const iterationId = String(data.value.raw?.parentId ?? props.parentNodeId ?? '')
@@ -231,6 +255,25 @@ const summary = computed(() => {
 }
 .dify-node:hover { box-shadow: 0 8px 24px rgba(0,0,0,.12); }
 .dify-node.is-selected { border-color: var(--mc-primary); box-shadow: 0 0 0 2px var(--mc-primary-bg); }
+/* 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：调试运行状态着色：成功绿、失败红、异常橙、跳过灰、运行中脉冲；代码来源：AI生成 */
+.dify-node.run-succeeded { border-color: #22c55e; background: rgba(34,197,94,.05); }
+.dify-node.run-succeeded .dify-node-icon { background: #22c55e; }
+.dify-node.run-failed { border-color: #ef4444; background: rgba(239,68,68,.06); box-shadow: 0 0 0 2px rgba(239,68,68,.16); }
+.dify-node.run-failed .dify-node-icon { background: #ef4444; }
+.dify-node.run-exception { border-color: #f59e0b; background: rgba(245,158,11,.05); }
+.dify-node.run-exception .dify-node-icon { background: #f59e0b; }
+.dify-node.run-skipped { border-style: dashed; opacity: .55; }
+.dify-node.run-running { border-color: #3b82f6; animation: dify-run-pulse 1.2s ease-in-out infinite; }
+@keyframes dify-run-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(59,130,246,.3); }
+  50% { box-shadow: 0 0 0 6px rgba(59,130,246,0); }
+}
+.dify-run-badge { flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 800; color: #fff; }
+.dify-run-badge--ok { background: #22c55e; }
+.dify-run-badge--error { background: #ef4444; }
+.dify-run-badge--warning { background: #f59e0b; }
+.dify-run-badge--muted { background: var(--mc-text-tertiary, #999); }
+.dify-run-badge--running { background: #3b82f6; }
 .dify-node-resizer {
   position: absolute; right: -2px; bottom: -2px; z-index: 5;
   width: 12px; height: 12px; border: 1px solid var(--mc-bg-elevated, #fff);
