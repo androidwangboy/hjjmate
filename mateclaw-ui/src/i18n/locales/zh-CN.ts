@@ -5075,6 +5075,10 @@ export default {
     debugHint: '根据开始节点输入变量填写参数，发送后查看运行返回结果。',
     debugSend: '发送',
     debugRunning: '运行中...',
+    // 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：新增调试停止按钮与停止中/失败文案；代码来源：AI生成
+    debugStop: '停止',
+    debugStopping: '停止中...',
+    debugStopFailed: '停止请求失败',
     debugNoVariables: '开始节点未定义输入变量，可直接发送运行。',
     debugFailed: '运行失败',
     // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：调试运行可视化与节点详情文案；代码来源：AI生成

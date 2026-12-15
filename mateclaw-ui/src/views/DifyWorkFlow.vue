@@ -838,7 +838,11 @@
             </label>
             <div class="debug-actions">
               <button class="btn-ghost" @click="debugOpen = false">{{ t('difyWorkflow.cancel') }}</button>
-              <button class="btn-primary" :disabled="debugRunning" @click="sendDebug">{{ t('difyWorkflow.debugSend') }}</button>
+              <!-- 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：调试运行中把发送切换为停止，按 runId 请求中止；代码来源：AI生成 -->
+              <button v-if="debugRunning" class="btn-danger" :disabled="debugStopping" @click="stopDebug">
+                {{ debugStopping ? t('difyWorkflow.debugStopping') : t('difyWorkflow.debugStop') }}
+              </button>
+              <button v-else class="btn-primary" @click="sendDebug">{{ t('difyWorkflow.debugSend') }}</button>
             </div>
           </div>
         </template>
@@ -1144,9 +1148,12 @@ const publishNote = ref('')
 const publishedInfo = ref<DifyPublishedWorkflow | null>(null)
 const debugOpen = ref(false)
 const debugRunning = ref(false)
+// 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：保存 stream_started 返回的 runId 供停止按钮调用 stopRun，并用 stopping 防止重复点击；代码来源：AI生成
+const debugRunId = ref('')
+const debugStopping = ref(false)
 // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：增加运行详情状态、耗时展示与画布标记状态；代码来源：AI生成
 interface DebugMessageMeta {
-  runId: number
+  runId: string
   state: string
   elapsedMs?: number | null
   failedNodeId?: string | null
@@ -1182,7 +1189,7 @@ const historyPage = ref(1)
 const historySize = ref(15)
 const historyTotal = ref(0)
 // 修改人:祝奔；时间：2026-12-14T09:04:19.000Z；修改原因/内容：记录最近查看的运行记录，返回列表后保持高亮；代码来源：AI生成
-const viewedRunId = ref<number | null>(null)
+const viewedRunId = ref<string | null>(null)
 const historyFilter = ref<'ALL' | 'DEBUG' | 'PUBLISHED'>('ALL')
 // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录默认查询近7天（今天往前6天至今天）；代码来源：AI生成
 function defaultHistoryDateRange(): [string, string] {
@@ -2336,7 +2343,7 @@ async function loadHistoryRuns() {
   }
 }
 
-async function openHistoryRunDetail(runId: number) {
+async function openHistoryRunDetail(runId: string) {
   // 修改人:祝奔；时间：2026-12-14T09:04:19.000Z；修改原因/内容：打开详情即标记该行，返回列表后仍可识别已查看记录；代码来源：AI生成
   viewedRunId.value = runId
   historyLoading.value = true
@@ -2699,8 +2706,8 @@ const detailRows = computed<DetailRow[]>(() => {
       kind: 'iteration',
       depth: 0,
       exec: {
-        id: -1,
-        runId: detailData.value?.runId ?? 0,
+        id: '-1',
+        runId: detailData.value?.runId ?? '',
         nodeId: containerId,
         nodeType: 'iteration',
         status: aggregateExecutionStatus(groupKeys.flatMap((key) => groupBuckets.get(key) ?? [])),
@@ -2879,6 +2886,9 @@ function setNodeRunStatus(nodeId: string, status: string) {
 async function sendDebug() {
   if (!selected.value || debugRunning.value) return
   disconnectDebugStream()
+  // 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：每轮运行重置 runId 与停止中标记；代码来源：AI生成
+  debugRunId.value = ''
+  debugStopping.value = false
   const workflowId = selected.value.id
   const inputs = { ...debugInputs.value }
   debugMessages.value.push({ role: 'user', content: formatDebugContent(inputs) })
@@ -2886,7 +2896,6 @@ async function sendDebug() {
   debugMessages.value.push(placeholder)
   let content = ''
   let thinking = ''
-  let runId = 0
   debugRunning.value = true
   markDebugRunning()
 
@@ -2897,8 +2906,9 @@ async function sendDebug() {
   }
 
   on('stream_started', (data) => {
-    runId = Number(data?.runId ?? 0)
-    placeholder.meta = { runId, state: 'RUNNING', executions: [] }
+    // 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：runId 为雪花 ID，后端序列化为字符串，禁止 Number() 强转以免精度丢失；代码来源：AI生成
+    debugRunId.value = data?.runId == null ? '' : String(data.runId)
+    placeholder.meta = { runId: debugRunId.value, state: 'RUNNING', executions: [] }
   })
   on('node_start', (data) => {
     if (data?.nodeId) setNodeRunStatus(String(data.nodeId), 'RUNNING')
@@ -2921,7 +2931,8 @@ async function sendDebug() {
   on('done', (data) => {
     const executions: DifyNodeExecution[] = data?.nodeExecutions ?? []
     const meta: DebugMessageMeta = {
-      runId: Number(data?.runId ?? runId),
+      // 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：runId 保持字符串，避免 Number() 截断雪花 ID；代码来源：AI生成
+      runId: data?.runId == null ? debugRunId.value : String(data.runId),
       state: String(data?.state ?? 'COMPLETED'),
       elapsedMs: data?.elapsedMs ?? null,
       failedNodeId: data?.failedNodeId ?? null,
@@ -2934,11 +2945,13 @@ async function sendDebug() {
     // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行返回后按真实节点状态着色并保存详情数据；代码来源：AI生成
     applyRunTrace(executions, meta.failedNodeId)
     debugRunning.value = false
+    debugStopping.value = false
   })
   on('error', (data) => {
     clearRunTrace()
     placeholder.content = `${t('difyWorkflow.debugFailed')}: ${data?.message ?? ''}`
     debugRunning.value = false
+    debugStopping.value = false
   })
 
   try {
@@ -2948,7 +2961,22 @@ async function sendDebug() {
     placeholder.content = `${t('difyWorkflow.debugFailed')}: ${(e as Error).message}`
   } finally {
     debugRunning.value = false
+    debugStopping.value = false
     disconnectDebugStream()
+  }
+}
+
+// 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：新增停止调试运行，按 stream_started 的 runId 调用后端 stopRun 协作式中止；代码来源：AI生成
+async function stopDebug() {
+  const runId = debugRunId.value
+  if (!runId || debugStopping.value) return
+  debugStopping.value = true
+  try {
+    await difyWorkflowApi.stopRun(runId)
+  } catch {
+    // 停止请求失败时恢复按钮，允许重试
+    debugStopping.value = false
+    notify(t('difyWorkflow.debugStopFailed'))
   }
 }
 

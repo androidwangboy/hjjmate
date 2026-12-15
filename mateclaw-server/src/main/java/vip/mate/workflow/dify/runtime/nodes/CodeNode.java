@@ -5,6 +5,7 @@ package vip.mate.workflow.dify.runtime.nodes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.extern.slf4j.Slf4j;
 import vip.mate.workflow.dify.runtime.DifyCodeExecutorPort;
 import vip.mate.workflow.dify.runtime.DifyCodeOutputValidator;
 import vip.mate.workflow.dify.runtime.DifyNode;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** code 节点：按 value_selector 注入入参，执行用户 main 函数并校验输出 schema。 */
+@Slf4j
 public class CodeNode implements DifyNode {
 
     private final DifyCodeExecutorPort executorPort;
@@ -56,6 +58,7 @@ public class CodeNode implements DifyNode {
         try {
             DifyCodeOutputValidator.validate(result, context.nodeData().path("outputs"));
         } catch (Exception e) {
+            log.error("Code 节点调用失败", e);
             return DifyNodeResult.failed("Code 输出校验失败: " + e.getMessage(), "OutputValidationError");
         }
         ObjectNode outputs = context.variablePool().objectNode();

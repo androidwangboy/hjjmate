@@ -4985,6 +4985,10 @@ export default {
     debugHint: 'Fill in the start node inputs, then send to view the run result.',
     debugSend: 'Send',
     debugRunning: 'Running...',
+    // 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：新增调试停止按钮与停止中/失败文案；代码来源：AI生成
+    debugStop: 'Stop',
+    debugStopping: 'Stopping...',
+    debugStopFailed: 'Failed to request stop',
     debugNoVariables: 'No input variables defined on the start node; send to run directly.',
     debugFailed: 'Run failed',
     // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：调试运行可视化与节点详情文案；代码来源：AI生成

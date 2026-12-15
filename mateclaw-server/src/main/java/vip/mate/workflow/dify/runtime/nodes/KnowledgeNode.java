@@ -6,6 +6,7 @@ package vip.mate.workflow.dify.runtime.nodes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.extern.slf4j.Slf4j;
 import vip.mate.workflow.dify.runtime.DifyKnowledgeRetrievalPort;
 import vip.mate.workflow.dify.runtime.DifyNode;
 import vip.mate.workflow.dify.runtime.DifyNodeContext;
@@ -20,6 +21,7 @@ import java.util.Map;
 /**
  * knowledge-retrieval 节点：从单条输入变量取查询词，检索本项目知识库并输出命中记录。
  */
+@Slf4j
 public class KnowledgeNode implements DifyNode {
 
     private static final int DEFAULT_TOP_K = 5;
@@ -68,6 +70,7 @@ public class KnowledgeNode implements DifyNode {
             retrieval = retrievalPort.retrieve(new DifyKnowledgeRetrievalPort.RetrievalRequest(
                     query, datasetRefs, mode, topK, threshold, context.workspaceId()));
         } catch (Exception e) {
+            log.error("知识检索 节点调用失败", e);
             return DifyNodeResult.failed("知识检索失败: " + e.getMessage(), "KnowledgeRetrievalFailed");
         }
 

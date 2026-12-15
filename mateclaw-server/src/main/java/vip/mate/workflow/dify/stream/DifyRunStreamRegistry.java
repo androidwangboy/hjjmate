@@ -5,6 +5,8 @@ package vip.mate.workflow.dify.stream;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import vip.mate.channel.web.Utf8SseEmitter;
 
 import jakarta.annotation.PreDestroy;
@@ -61,6 +63,8 @@ public class DifyRunStreamRegistry {
         private final List<SseEvent> buffer = new ArrayList<>();
         private final Object lock = new Object();
         private final AtomicBoolean stopRequested = new AtomicBoolean(false);
+        // 修改人:祝奔；时间：2026-12-15T01:19:59.000Z；修改原因/内容：新增停止信号源，requestStop 时发射以即时取消流式节点上游订阅；代码来源：AI生成
+        private final Sinks.Empty<Void> stopSink = Sinks.empty();
         private volatile boolean done;
         private volatile long doneAt;
 
@@ -195,17 +199,26 @@ public class DifyRunStreamRegistry {
         }, 200, TimeUnit.MILLISECONDS);
     }
 
-    /** 请求停止运行；图引擎在波次边界与节点执行前协作式检查。 */
+    // 修改人:祝奔；时间：2026-12-15T01:19:59.000Z；修改原因/内容：requestStop 同时发射停止信号，使阻塞中的流式节点立即取消上游；代码来源：AI生成
+    /** 请求停止运行；置协作式标志并发射停止信号，图引擎边界检查与流式订阅取消双管齐下。 */
     public void requestStop(long runId) {
         RunState state = runs.get(runId);
         if (state != null) {
             state.stopRequested.set(true);
+            state.stopSink.tryEmitEmpty();
         }
     }
 
     public boolean isStopRequested(long runId) {
         RunState state = runs.get(runId);
         return state != null && state.stopRequested.get();
+    }
+
+    // 修改人:祝奔；时间：2026-12-15T01:19:59.000Z；修改原因/内容：暴露停止信号供节点 takeUntilOther 监听；无运行态时返回 never；代码来源：AI生成
+    /** 停止信号流：供节点在订阅链上 takeUntilOther，收到信号即取消上游。 */
+    public Mono<Void> stopSignal(long runId) {
+        RunState state = runs.get(runId);
+        return state == null ? Mono.never() : state.stopSink.asMono();
     }
 
     /** 供执行线程使用的事件回调，所有事件均带 nodeId。 */
@@ -258,6 +271,12 @@ public class DifyRunStreamRegistry {
             @Override
             public boolean isStopRequested() {
                 return DifyRunStreamRegistry.this.isStopRequested(runId);
+            }
+
+            // 修改人:祝奔；时间：2026-12-15T01:19:59.000Z；修改原因/内容：覆写停止信号，转发给当前 runId 的 sink；代码来源：AI生成
+            @Override
+            public Mono<Void> stopSignal() {
+                return DifyRunStreamRegistry.this.stopSignal(runId);
             }
 
             private Map<String, Object> base(String nodeId) {

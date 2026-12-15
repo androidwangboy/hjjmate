@@ -5,6 +5,7 @@ package vip.mate.workflow.dify.runtime.nodes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.extern.slf4j.Slf4j;
 import vip.mate.workflow.dify.runtime.DifyMcpPort;
 import vip.mate.workflow.dify.runtime.DifyNode;
 import vip.mate.workflow.dify.runtime.DifyNodeContext;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 /** MCP 节点：单个已启用连接下的单个工具调用，出参固定为 result（JSON 数组）。 */
+@Slf4j
 public class McpNode implements DifyNode {
 
     private final DifyMcpPort mcpPort;
@@ -103,6 +105,7 @@ public class McpNode implements DifyNode {
         try {
             reply = mcpPort.call(serverId, toolName, arguments, context.workspaceId());
         } catch (Exception e) {
+            log.error("MCP 节点调用失败", e);
             return DifyNodeResult.failed("MCP 工具调用失败: " + e.getMessage(), "McpToolError");
         }
         if (reply == null) {

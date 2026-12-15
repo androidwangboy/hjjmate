@@ -1811,9 +1811,10 @@ export interface DifyModelMapping {
 
 // 修改人:祝奔；时间：2026-12-09T09:52:16.338Z；修改原因/内容：增加 Dify 工作流调试运行接口；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行响应增加总耗时，并明确节点轨迹类型供调试详情展示；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：Dify 运行/节点雪花 ID 后端 Long→String，前端改用 string 避免精度丢失；代码来源：AI生成
 export interface DifyNodeExecution {
-  id: number
-  runId: number
+  id: string
+  runId: string
   nodeId: string
   nodeType?: string | null
   iterationIndex?: number | null
@@ -1826,7 +1827,7 @@ export interface DifyNodeExecution {
 }
 
 export interface DifyRunExecutionResponse {
-  runId: number
+  runId: string
   state: string
   errorMessage?: string | null
   failedNodeId?: string | null
@@ -1837,7 +1838,7 @@ export interface DifyRunExecutionResponse {
 
 // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加工作流运行记录摘要类型，供卡片运行记录查询展示；代码来源：AI生成
 export interface DifyWorkflowRunSummary {
-  runId: number
+  runId: string
   runType: string
   state: string
   createdBy?: string | null
@@ -1902,14 +1903,14 @@ export const difyWorkflowApi = {
   debugRun: (id: number, data?: { inputsJson?: string; conversationId?: string }) =>
     http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/debug-runs`, data ?? {}),
   // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：增加流式调试运行与停止信号接口；代码来源：AI生成
-  stopRun: (runId: number) =>
-    http.post<{ runId: number; stopRequested: boolean }>(`/dify/workflows/runs/${runId}/stop`),
+  stopRun: (runId: string) =>
+    http.post<{ runId: string; stopRequested: boolean }>(`/dify/workflows/runs/${runId}/stop`),
   // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加运行记录列表与单条运行详情查询接口；代码来源：AI生成
   // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录查询支持按开始日期范围过滤；代码来源：AI生成
   // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录改为分页查询，默认每页 15 条、最多 100 条；代码来源：AI生成
   listRuns: (id: number, params?: { runType?: string; startDate?: string; endDate?: string; page?: number; size?: number }) =>
     http.get<DifyWorkflowRunPage>(`/dify/workflows/${id}/runs`, { params }),
-  getRun: (runId: number) => http.get<DifyRunExecutionResponse>(`/dify/workflows/runs/${runId}`),
+  getRun: (runId: string) => http.get<DifyRunExecutionResponse>(`/dify/workflows/runs/${runId}`),
   // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：增加版本历史分页、版本详情图与按版本导出 DSL 接口；代码来源：AI生成
   listRevisions: (id: number, params?: { page?: number; size?: number }) =>
     http.get<DifyWorkflowRevisionPage>(`/dify/workflows/${id}/revisions`, { params }),

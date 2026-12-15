@@ -59,8 +59,10 @@ public class LlmNode extends AbstractLlmNode {
                         messages, completionParams(context));
             } else {
                 StringBuilder streamed = new StringBuilder();
+                // 修改人:祝奔；时间：2026-12-15T01:19:59.000Z；修改原因/内容：流式链接入停止信号，停止时立即取消上游订阅并解除 blockLast 阻塞；代码来源：AI生成
                 llmPort.chatStream(resolved.get().providerId(), resolved.get().modelId(),
                                 messages, completionParams(context))
+                        .takeUntilOther(context.sink().stopSignal())
                         .doOnNext(chunk -> {
                             if (chunk != null && !chunk.isEmpty()) {
                                 streamed.append(chunk);

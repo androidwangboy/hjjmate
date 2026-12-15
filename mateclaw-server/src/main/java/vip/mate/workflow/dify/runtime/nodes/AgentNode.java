@@ -93,7 +93,9 @@ public class AgentNode implements DifyNode {
                 };
                 DifyAgentPort.AgentCallContext callContext = new DifyAgentPort.AgentCallContext(
                         context.workspaceId(), context.username(), null, context.baseUrl(), deltaSink);
+                // 修改人:祝奔；时间：2026-12-15T01:19:59.000Z；修改原因/内容：专家流链接入停止信号，停止时立即取消上游订阅并解除 blockLast 阻塞；代码来源：AI生成
                 agentPort.chatStream(agentId, prompt, conversationId, callContext)
+                        .takeUntilOther(context.sink().stopSignal())
                         .doOnNext(delta -> {
                             if (delta.event()) {
                                 if ("_usage_final".equals(delta.eventType()) && delta.eventData() != null) {
