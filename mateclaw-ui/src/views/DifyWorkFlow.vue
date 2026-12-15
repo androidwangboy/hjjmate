@@ -788,7 +788,29 @@
                   · {{ t('difyWorkflow.approvalApprover') }}: {{ approvalDetail.approver || '-' }}
                 </div>
               </div>
-              <pre class="approval-material">{{ approvalDetail.materialText || '—' }}</pre>
+              <!-- 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：待审产物按类型回显：markdown 走对话同款渲染，JSON 走高亮视图，并可切换原文；代码来源：AI生成 -->
+              <div class="approval-material-head">
+                <span class="approval-material-label">{{ t('difyWorkflow.approvalDetailTitle') }}</span>
+                <button class="link-btn" @click="approvalShowRaw = !approvalShowRaw">
+                  {{ approvalShowRaw ? t('difyWorkflow.approvalPreview') : t('difyWorkflow.approvalRaw') }}
+                </button>
+              </div>
+              <template v-if="approvalShowRaw">
+                <pre class="approval-material approval-material--raw">{{ approvalDetail.materialText || '—' }}</pre>
+              </template>
+              <template v-else-if="approvalIsJson">
+                <div class="approval-material approval-material--rendered">
+                  <JsonView :raw="approvalDetail.materialText || ''" />
+                </div>
+              </template>
+              <template v-else>
+                <div
+                  v-if="approvalMaterialHtml"
+                  class="approval-material approval-material--rendered markdown-body compact-markdown"
+                  v-html="approvalMaterialHtml"
+                />
+                <div v-else class="diag-empty">—</div>
+              </template>
               <div v-if="approvalDetail.status !== 'PENDING'" class="approval-hint">
                 {{ approvalStatusText(approvalDetail) }} · {{ approvalDetail.decidedBy || '' }}
               </div>
@@ -1150,6 +1172,9 @@ import '@vue-flow/controls/dist/style.css'
 import DifyNode from '@/components/dify/DifyNode.vue'
 import { mcConfirm } from '@/components/common/useConfirm'
 import McPagination from '@/components/common/McPagination.vue'
+// 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：复用对话同款 markdown 渲染与 JSON 视图展示待审产物；代码来源：AI生成
+import JsonView from '@/components/chat/JsonView.vue'
+import { useMarkdownRenderer } from '@/composables/useMarkdownRenderer'
 import { kbAccent, kbAccentFg, kbInitial, relativeTime } from '@/views/Wiki/utils/kbVisual'
 import {
   addIterationChildToGraph,
@@ -1354,6 +1379,14 @@ const approvalDateRange = ref<[string, string]>(defaultApprovalDateRange())
 const approvalSelectedId = ref<string | null>(null)
 const approvalDetail = ref<DifyApprovalDetail | null>(null)
 const approvalComment = ref('')
+// 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：待审产物渲染状态：markdown/JSON 分流、原文预览切换；代码来源：AI生成
+const { renderMarkdown } = useMarkdownRenderer()
+const approvalShowRaw = ref(false)
+const approvalIsJson = computed(() => String(approvalDetail.value?.materialKind ?? '').toLowerCase() === 'json')
+const approvalMaterialHtml = computed(() =>
+  approvalDetail.value && !approvalIsJson.value
+    ? renderMarkdown(approvalDetail.value.materialText ?? '', { wikilink: 'none' })
+    : '')
 
 // 自定义节点缩放：拖动中只改画布尺寸，松手后同步草稿，避免频繁重建图导致手柄丢失。
 provide(difyNodeResizeKey, ({ id, width, height, persist }) => {
@@ -2572,6 +2605,8 @@ async function loadApprovals() {
 async function openApprovalDetail(row: DifyApprovalSummary) {
   approvalSelectedId.value = row.pauseId
   approvalComment.value = ''
+  // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：切换待办时默认展示渲染预览；代码来源：AI生成
+  approvalShowRaw.value = false
   try {
     const res = await difyWorkflowApi.getApproval(row.pauseId)
     approvalDetail.value = res.data ?? null
@@ -4148,7 +4183,13 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .approval-detail-head { margin-bottom: 8px; }
 .approval-detail-title { font-size: 13px; font-weight: 700; color: var(--mc-text-primary); }
 .approval-detail-sub { margin-top: 3px; font-size: 11px; color: var(--mc-text-tertiary); }
-.approval-material { flex: 1; margin: 0; padding: 10px; max-height: 44vh; overflow: auto; border-radius: 6px; background: var(--mc-bg-muted); color: var(--mc-text-primary); font-family: monospace; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+/* 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：待审产物渲染容器与原文切换样式；代码来源：AI生成 */
+.approval-material-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.approval-material-label { font-size: 12px; font-weight: 600; color: var(--mc-text-secondary); }
+.approval-material { flex: 1; min-height: 120px; max-height: 44vh; overflow: auto; border-radius: 6px; background: var(--mc-bg-muted); color: var(--mc-text-primary); }
+.approval-material--raw { margin: 0; padding: 10px; font-family: monospace; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.approval-material--rendered { padding: 10px 12px; font-size: 13px; line-height: 1.6; }
+.approval-material--rendered :deep(pre) { max-height: 32vh; }
 .approval-hint { margin-top: 6px; font-size: 11px; color: var(--mc-text-secondary); }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 16px; border-radius: 6px; z-index: 3000; }
 </style>

@@ -17,8 +17,11 @@ public record DifyApprovalDetail(
         String decision,
         String decidedBy,
         String comment,
-        /** 待审产物正文（格式化 JSON 或文本）。 */
+        /** 待审产物正文：text 为 markdown 原文，json 为格式化 JSON 串。 */
         String materialText,
+        // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：产物类型 text/json，供前端选择 markdown 或 JSON 渲染；代码来源：AI生成
+        /** 产物类型：text（文本/markdown）或 json（结构化对象/数组）。 */
+        String materialKind,
         /** 当前 run 状态，便于区分待审批/已结算。 */
         String runState,
         LocalDateTime pausedAt,

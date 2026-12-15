@@ -98,26 +98,42 @@ public class DifyApprovalService {
         DifyPauseStateEntity pause = requirePause(workspaceId, pauseId);
         DifyWorkflowRunEntity run = runMapper.selectById(pause.getRunId());
         DifyWorkflowEntity workflow = run == null ? null : workflowMapper.selectById(run.getWorkflowId());
+        // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：按产物类型分流：文本节点解包为原文供 markdown 渲染，对象/数组走格式化 JSON；代码来源：AI生成
         String material = pause.getProductRef() == null ? "" : payloadStore.readString(pause.getProductRef());
+        MaterialView view = describeMaterial(material);
         return new DifyApprovalDetail(
                 String.valueOf(pause.getId()), String.valueOf(pause.getRunId()),
                 workflow == null ? null : String.valueOf(workflow.getId()),
                 workflow == null ? null : workflow.getName(),
                 pause.getNodeId(), pause.getNodeTitle(), pause.getApprover(),
                 pause.getStatus(), pause.getDecision(), pause.getDecidedBy(), pause.getComment(),
-                pretty(material), run == null ? null : run.getState(),
+                view.text(), view.kind(), run == null ? null : run.getState(),
                 pause.getPausedAt(), pause.getResumedAt());
     }
 
-    private String pretty(String text) {
+    // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：产物视图记录类型与展示文本；代码来源：AI生成
+    private record MaterialView(String text, String kind) {
+    }
+
+    /** 解析 PayloadStore 中的产物：JSON 字符串节点解包为文本；对象/数组格式化为 JSON；无法解析时按纯文本处理。 */
+    private MaterialView describeMaterial(String text) {
         if (text == null || text.isBlank()) {
-            return "";
+            return new MaterialView("", "text");
         }
         try {
             JsonNode node = objectMapper.readTree(text);
-            return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(node);
+            if (node.isTextual()) {
+                // 文本型产物（专家 answer/text）被 storeJson 编码成 JSON 字符串，解包还原 markdown 原文。
+                return new MaterialView(node.asText(), "text");
+            }
+            if (node.isObject() || node.isArray()) {
+                return new MaterialView(objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(node), "json");
+            }
+            // number/boolean/null 等标量按文本展示。
+            return new MaterialView(node.isNull() ? "" : node.asText(), "text");
         } catch (Exception e) {
-            return text;
+            // 非 JSON 的遗留产物直接按纯文本展示。
+            return new MaterialView(text, "text");
         }
     }
 

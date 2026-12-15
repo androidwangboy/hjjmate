@@ -5029,6 +5029,9 @@ export default {
     approvalApprovedToast: 'Approved, workflow continues',
     approvalRejectedToast: 'Rejected',
     approvalDetailTitle: 'Material to review',
+    // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：产物原文/预览切换文案；代码来源：AI生成
+    approvalRaw: 'View raw',
+    approvalPreview: 'Back to preview',
     approvalApprover: 'Approver',
     approvalPausedAt: 'Submitted at',
     approvalWorkflow: 'Workflow',

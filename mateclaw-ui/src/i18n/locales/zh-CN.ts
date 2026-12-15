@@ -5119,6 +5119,9 @@ export default {
     approvalApprovedToast: '已通过，工作流继续运行',
     approvalRejectedToast: '已驳回',
     approvalDetailTitle: '待审产物',
+    // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：产物原文/预览切换文案；代码来源：AI生成
+    approvalRaw: '查看原文',
+    approvalPreview: '返回预览',
     approvalApprover: '审批人',
     approvalPausedAt: '提交时间',
     approvalWorkflow: '所属工作流',

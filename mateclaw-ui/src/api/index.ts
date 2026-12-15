@@ -1879,6 +1879,8 @@ export interface DifyApprovalDetail extends DifyApprovalSummary {
   decidedBy?: string | null
   comment?: string | null
   materialText?: string | null
+  // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：产物类型 text/json；代码来源：AI生成
+  materialKind?: 'text' | 'json' | string | null
   runState?: string | null
 }
 
