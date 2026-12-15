@@ -44,6 +44,10 @@ public class DifyWorkflowRunEntity {
 
     private String outputRef;
 
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：运行记录关联人工审批暂停行；代码来源：AI生成
+    /** 当前生效的人工审批暂停行 id；审批结算后清空。 */
+    private Long pauseRef;
+
     private String errorMessage;
 
     private LocalDateTime startedAt;

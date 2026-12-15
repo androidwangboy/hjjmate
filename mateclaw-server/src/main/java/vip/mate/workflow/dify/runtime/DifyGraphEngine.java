@@ -6,6 +6,7 @@ package vip.mate.workflow.dify.runtime;
 // 修改人:祝奔；时间：2026-12-09T03:26:15.776Z；修改原因/内容：第9步透传 workspaceId 到子节点上下文；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T03:33:02.151Z；修改原因/内容：顶层图加载时跳过带 parentId 的迭代子节点及其边；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-09T04:28:31.765Z；修改原因/内容：第11步支持从指定失败节点重跑并记录失败节点 id；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：支持人工审批 PAUSED 挂起、导出引擎断点与从断点恢复续跑；代码来源：AI生成
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -80,6 +81,10 @@ public class DifyGraphEngine {
     private final List<DifyNodeExecutionRecord> records = new ArrayList<>();
     private final ObjectNode finalOutputs;
 
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：暂停态持有者，供 run() 导出断点；代码来源：AI生成
+    private String pausedNodeId;
+    private DifyPauseRequest pauseRequest;
+
     public DifyGraphEngine(JsonNode graph, DifyNodeRegistry registry, DifyVariablePool variablePool,
                            ObjectMapper objectMapper) {
         this(graph, registry, variablePool, objectMapper, DifyGraphConfig.defaults(), null, null);
@@ -124,11 +129,64 @@ public class DifyGraphEngine {
         loadGraph(graph);
     }
 
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：新增断点恢复构造器，重放已完成节点与边状态但不重复执行；代码来源：AI生成
+    /**
+     * 从人工审批断点恢复。快照中的 ready/processed/skipped/边状态/变量池/已落地节点记录原样恢复，
+     * 暂停节点本身不入 processed，改由服务层注入审批结果后重新调度。
+     */
+    public DifyGraphEngine(JsonNode graph, DifyNodeRegistry registry, DifyVariablePool variablePool,
+                           ObjectMapper objectMapper, DifyGraphConfig config, Long runId, String conversationId,
+                           Long workspaceId, DifyNodeEventSink sink, String username, String baseUrl,
+                           DifyEngineSnapshot snapshot) {
+        this.objectMapper = objectMapper;
+        this.registry = registry;
+        this.variablePool = variablePool;
+        this.config = config;
+        this.runId = runId;
+        this.conversationId = conversationId;
+        this.workspaceId = workspaceId;
+        this.startNodeId = snapshot == null ? null : snapshot.pausedNodeId();
+        this.sink = sink == null ? DifyNodeEventSink.NOOP : sink;
+        this.username = username;
+        this.baseUrl = baseUrl;
+        this.finalOutputs = objectMapper.createObjectNode();
+        loadGraph(graph);
+        if (snapshot != null) {
+            restoreSnapshot(snapshot);
+        }
+    }
+
+    private void restoreSnapshot(DifyEngineSnapshot snapshot) {
+        if (snapshot.ready() != null) {
+            ready.addAll(snapshot.ready());
+        }
+        if (snapshot.processed() != null) {
+            processed.addAll(snapshot.processed());
+        }
+        if (snapshot.skipped() != null) {
+            skipped.addAll(snapshot.skipped());
+        }
+        if (snapshot.edgeStates() != null) {
+            snapshot.edgeStates().forEach((edgeId, state) -> {
+                for (GEdge edge : edges) {
+                    if (edge.id.equals(edgeId)) {
+                        edge.state = State.valueOf(state);
+                        break;
+                    }
+                }
+            });
+        }
+        if (snapshot.finalOutputs() != null && snapshot.finalOutputs().isObject()) {
+            snapshot.finalOutputs().fields().forEachRemaining(entry -> finalOutputs.set(entry.getKey(), entry.getValue().deepCopy()));
+        }
+    }
+
     public DifyRunResult run() {
         ExecutorService executor = Executors.newFixedThreadPool(config.parallelism());
         String abortMessage = null;
         String failedNodeId = null;
         int steps = 0;
+        // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：断点恢复时 processed/边状态已还原，仍按 startNodeId 重新调度暂停节点；代码来源：AI生成
         try {
             if (startNodeId != null && !startNodeId.isBlank()) {
                 enqueue(startNodeId);
@@ -157,6 +215,8 @@ public class DifyGraphEngine {
                         .toList();
 
                 boolean aborted = false;
+                // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：节点 PAUSED 时不写输出、不推进边，记录暂停节点并终止本轮调度；代码来源：AI生成
+                boolean paused = false;
                 for (CompletableFuture<Outcome> future : futures) {
                     Outcome outcome = future.join();
                     records.add(outcome.record());
@@ -167,11 +227,18 @@ public class DifyGraphEngine {
                         aborted = true;
                         continue;
                     }
+                    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：暂停节点保留在 ready 之外且不计入 processed，供断点重调度；代码来源：AI生成
+                    if (outcome.result().status() == DifyNodeResult.Status.PAUSED) {
+                        pausedNodeId = outcome.node().id();
+                        pauseRequest = outcome.result().pauseRequest();
+                        paused = true;
+                        continue;
+                    }
                     processed.add(outcome.node().id());
                     writeOutputs(outcome.node(), outcome.result());
                     processEdges(outcome.node(), outcome.result());
                 }
-                if (aborted) {
+                if (aborted || paused) {
                     break;
                 }
             }
@@ -179,7 +246,17 @@ public class DifyGraphEngine {
             executor.shutdownNow();
         }
 
-        String state = abortMessage == null ? "COMPLETED" : "FAILED";
+        // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：暂停时导出断点快照，运行态落为 WAITING_APPROVAL；代码来源：AI生成
+        if (pausedNodeId != null) {
+            DifyEngineSnapshot snapshot = new DifyEngineSnapshot(
+                    List.copyOf(ready), List.copyOf(processed), List.copyOf(skipped),
+                    edgeStates(), variablePool.checkpoint(), finalOutputs.deepCopy(),
+                    pausedNodeId);
+            return new DifyRunResult(DifyRunStates.WAITING_APPROVAL, finalOutputs, null,
+                    List.copyOf(records), List.copyOf(processed), List.copyOf(skipped),
+                    null, pauseRequest, snapshot);
+        }
+        String state = abortMessage == null ? DifyRunStates.COMPLETED : DifyRunStates.FAILED;
         return new DifyRunResult(
                 state,
                 finalOutputs,
@@ -187,7 +264,17 @@ public class DifyGraphEngine {
                 List.copyOf(records),
                 List.copyOf(processed),
                 List.copyOf(skipped),
-                failedNodeId);
+                failedNodeId,
+                null,
+                null);
+    }
+
+    private Map<String, String> edgeStates() {
+        Map<String, String> states = new LinkedHashMap<>();
+        for (GEdge edge : edges) {
+            states.put(edge.id, edge.state.name());
+        }
+        return states;
     }
 
     private void loadGraph(JsonNode graph) {
@@ -279,6 +366,9 @@ public class DifyGraphEngine {
             } else {
                 return abortOutcome(node, result, "FAILED", retryCount, start, inputs);
             }
+        // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：PAUSED 单独落 WAITING_APPROVAL 节点状态，不进入成功/失败分支；代码来源：AI生成
+        } else if (result.status() == DifyNodeResult.Status.PAUSED) {
+            status = DifyRunStates.WAITING_APPROVAL;
         } else {
             status = result.status() == DifyNodeResult.Status.SKIPPED ? "SKIPPED" : "SUCCEEDED";
         }

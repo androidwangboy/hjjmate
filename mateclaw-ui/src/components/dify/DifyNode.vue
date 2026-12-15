@@ -196,6 +196,8 @@ const ICON_LETTERS: Record<string, string> = {
   'doc-extractor': 'DOC',
   agent: 'AG',
   mcp: 'MCP',
+  // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批节点图标字母；代码来源：AI生成
+  human: 'H',
 }
 
 const iconLetter = computed(() => ICON_LETTERS[data.value.nodeType] ?? '?')
@@ -219,6 +221,9 @@ const summary = computed(() => {
       return String(raw.code_language ?? 'python3')
     case 'if-else':
       return `${branchHandles.value.length} ${t('difyWorkflow.branches')}`
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批节点摘要显示指定审批人；代码来源：AI生成
+    case 'human':
+      return String(raw.approver ?? t('difyWorkflow.nodeTypes.human'))
     case 'iteration':
     case 'iteration-start':
       return t('difyWorkflow.nodeTypes.iteration')
@@ -297,6 +302,8 @@ const summary = computed(() => {
 .dify-agent .dify-node-icon { background: #0ea5e9; font-size: 8px; }
 .dify-knowledge-retrieval .dify-node-icon { background: #10b981; font-size: 8px; }
 .dify-mcp .dify-node-icon { background: #f43f5e; font-size: 8px; }
+/* 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批节点图标配色；代码来源：AI生成 */
+.dify-human .dify-node-icon { background: #eab308; font-size: 8px; }
 .dify-node-heading { min-width: 0; flex: 1; }
 .dify-node-title { font-size: 13px; font-weight: 700; color: var(--mc-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dify-node-type { font-size: 10px; color: var(--mc-text-tertiary); text-transform: uppercase; letter-spacing: .04em; }

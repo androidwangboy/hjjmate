@@ -35,6 +35,14 @@ public final class DifyGraphValidator {
 
         Set<String> nodeIds = new HashSet<>();
         Set<String> nodeTypes = new HashSet<>();
+        // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：收集迭代子节点 id 与 human 节点，校验人工审批不在迭代内且分支齐全；代码来源：AI生成
+        Set<String> parentedNodeIds = new HashSet<>();
+        for (JsonNode node : nodes) {
+            String parentId = node.path("parentId").asText("");
+            if (!parentId.isBlank()) {
+                parentedNodeIds.add(node.path("id").asText(""));
+            }
+        }
         for (JsonNode node : nodes) {
             String id = node.path("id").asText("");
             String type = node.path("data").path("type").asText("");
@@ -91,6 +99,24 @@ public final class DifyGraphValidator {
                             "agent 节点需要配置用户提示词"));
                 }
             }
+            // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：human 节点校验：禁止迭代内、需配置待审产物来源、approve/reject 两条出边必须齐全；代码来源：AI生成
+            if ("human".equals(type)) {
+                if (parentedNodeIds.contains(id)) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.ERROR,
+                            DifyImportDiagnostic.INVALID_SCHEMA,
+                            id, type, "parentId",
+                            "human 人工审批节点不支持放置在迭代容器内"));
+                }
+                JsonNode selector = node.path("data").path("material_selector");
+                if (!selector.isArray() || selector.size() < 2) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.ERROR,
+                            DifyImportDiagnostic.INVALID_SCHEMA,
+                            id, type, "data.material_selector",
+                            "human 节点需要配置待审产物来源（至少 [节点id, 变量名]）"));
+                }
+            }
             if ("mcp".equals(type)) {
                 if (node.path("data").path("server_id").asText("").isBlank()) {
                     diagnostics.add(new DifyImportDiagnostic(
@@ -131,6 +157,27 @@ public final class DifyGraphValidator {
                             DifyImportDiagnostic.INVALID_SCHEMA,
                             target, null, "edge.target", "边引用了不存在目标节点: " + target));
                 }
+            }
+        }
+
+        // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：校验每个 human 节点的 approve/reject 出边，避免审批后无路可走；代码来源：AI生成
+        for (JsonNode node : nodes) {
+            if (!"human".equals(node.path("data").path("type").asText(""))) {
+                continue;
+            }
+            String nodeId = node.path("id").asText("");
+            Set<String> handles = new HashSet<>();
+            for (JsonNode edge : edges) {
+                if (nodeId.equals(edge.path("source").asText(""))) {
+                    handles.add(edge.path("sourceHandle").asText("source"));
+                }
+            }
+            if (!handles.contains("approve") || !handles.contains("reject")) {
+                diagnostics.add(new DifyImportDiagnostic(
+                        DifyImportDiagnostic.Severity.ERROR,
+                        DifyImportDiagnostic.INVALID_SCHEMA,
+                        nodeId, "human", "edges",
+                        "human 节点必须同时连接 approve（通过）与 reject（驳回）两条分支"));
             }
         }
 

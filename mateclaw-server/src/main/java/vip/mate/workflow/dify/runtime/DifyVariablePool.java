@@ -88,6 +88,52 @@ public class DifyVariablePool {
         return root;
     }
 
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：增加保留 Segment 类型的完整快照与恢复，供人工审批断点续跑；代码来源：AI生成
+    /**
+     * 完整快照：与 {@link #snapshot()} 不同，不遮蔽 secret，且保留每个变量的 Segment 类型。
+     * 结构为 [{group, name, type, value}]，便于跨请求重建同一变量池。
+     */
+    public ArrayNode checkpoint() {
+        ArrayNode array = objectMapper.createArrayNode();
+        variables.forEach((group, nodeMap) -> nodeMap.forEach((name, variable) -> {
+            ObjectNode item = array.addObject();
+            item.put("group", group);
+            item.put("name", name);
+            item.put("type", variable.segment().valueType().name());
+            JsonNode value = variable.segment().value();
+            item.set("value", value == null ? NullNode.getInstance() : value.deepCopy());
+        }));
+        return array;
+    }
+
+    /** 从 {@link #checkpoint()} 的结构重建变量池；会清空当前内容。 */
+    public void restore(JsonNode checkpoint) {
+        variables.clear();
+        if (checkpoint == null || !checkpoint.isArray()) {
+            return;
+        }
+        checkpoint.forEach(item -> {
+            String group = item.path("group").asText("");
+            String name = item.path("name").asText("");
+            if (group.isBlank() || name.isBlank()) {
+                return;
+            }
+            String typeName = item.path("type").asText("");
+            DifySegmentType type;
+            try {
+                type = typeName.isBlank() ? null : DifySegmentType.valueOf(typeName);
+            } catch (IllegalArgumentException e) {
+                type = null;
+            }
+            JsonNode value = item.path("value");
+            if (type == null) {
+                add(List.of(group, name), value);
+            } else {
+                add(List.of(group, name), value, type);
+            }
+        });
+    }
+
     /** 供节点构造输出 JSON 的便捷工厂。 */
     public ObjectNode objectNode() {
         return objectMapper.createObjectNode();

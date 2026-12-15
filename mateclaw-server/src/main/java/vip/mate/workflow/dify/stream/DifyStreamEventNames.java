@@ -14,6 +14,8 @@ public final class DifyStreamEventNames {
     public static final String DONE = "done";
     public static final String ERROR = "error";
     public static final String HEARTBEAT = "heartbeat";
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：新增人工审批待办事件名；代码来源：AI生成
+    public static final String APPROVAL_REQUIRED = "approval_required";
 
     private DifyStreamEventNames() {
     }

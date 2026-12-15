@@ -35,6 +35,8 @@ public final class DifyNodeRegistries {
         registry.register(new VariableAssignerNode("assigner"));
         registry.register(new VariableAssignerNode("variable-assigner"));
         registry.register(new ListOperatorNode());
+        // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：注册人工审批节点，供画布新建与断点续跑使用；代码来源：AI生成
+        registry.register(new HumanNode());
         return registry;
     }
 

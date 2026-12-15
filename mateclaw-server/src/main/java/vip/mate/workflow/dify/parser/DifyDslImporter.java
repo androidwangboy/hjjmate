@@ -35,7 +35,9 @@ public class DifyDslImporter {
             "start", "end", "answer", "llm", "if-else", "code", "http-request",
             "template-transform", "question-classifier", "parameter-extractor",
             "variable-aggregator", "variable-assigner", "assigner", "list-operator",
-            "iteration", "iteration-start", "knowledge-retrieval", "mcp");
+            "iteration", "iteration-start", "knowledge-retrieval", "mcp",
+            // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：将 human 人工审批节点纳入已支持类型，避免导入时报未知节点；代码来源：AI生成
+            "human");
 
     private static final Set<String> DEFERRED_NODES = Set.of(
             "loop", "loop-start", "loop-end", "human-input", "document-extractor",

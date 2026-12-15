@@ -25,6 +25,8 @@ export type SSEEventType =
   // 审批事件
   | 'tool_approval_requested'
   | 'tool_approval_resolved'
+  // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：新增 Dify 人工审批待办 SSE 事件类型；代码来源：AI生成
+  | 'approval_required'
   // 恢复/警告事件
   | 'warning'
   // Producer-assigned content semantics of the span that just closed its

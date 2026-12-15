@@ -1847,11 +1847,43 @@ export interface DifyWorkflowRunSummary {
   elapsedMs?: number | null
   mode?: string | null
   errorMessage?: string | null
+  // 修改人:祝奔；时间：2026-12-15T04:30:00.000Z；修改原因/内容：待审批运行带出审批人；代码来源：AI生成
+  approver?: string | null
 }
 
 // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录分页结果类型；代码来源：AI生成
 export interface DifyWorkflowRunPage {
   records: DifyWorkflowRunSummary[]
+  total: number
+  page: number
+  size: number
+}
+
+// 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批待办摘要、详情与分页类型；代码来源：AI生成
+export interface DifyApprovalSummary {
+  pauseId: string
+  runId: string
+  workflowId?: string | null
+  workflowName?: string | null
+  nodeId: string
+  nodeTitle?: string | null
+  approver?: string | null
+  status: string
+  decision?: string | null
+  createdBy?: string | null
+  pausedAt?: string | null
+  resumedAt?: string | null
+}
+
+export interface DifyApprovalDetail extends DifyApprovalSummary {
+  decidedBy?: string | null
+  comment?: string | null
+  materialText?: string | null
+  runState?: string | null
+}
+
+export interface DifyApprovalPage {
+  records: DifyApprovalSummary[]
   total: number
   page: number
   size: number
@@ -1919,6 +1951,13 @@ export const difyWorkflowApi = {
   exportRevision: (revisionId: number) =>
     http.post<string>(`/dify/workflows/revisions/${revisionId}/export`),
   exportDsl: (id: number) => http.post<string>(`/dify/workflows/${id}/export`),
+  // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批列表、详情与决策接口；代码来源：AI生成
+  listApprovals: (params?: { status?: string; startDate?: string; endDate?: string; page?: number; size?: number }) =>
+    http.get<DifyApprovalPage>('/dify/workflows/approvals', { params }),
+  getApproval: (pauseId: string) =>
+    http.get<DifyApprovalDetail>(`/dify/workflows/approvals/${pauseId}`),
+  decideApproval: (pauseId: string, data: { pauseToken?: string; decision: string; comment?: string }) =>
+    http.post<DifyRunExecutionResponse>(`/dify/workflows/approvals/${pauseId}/decide`, data),
   listModelMappings: () => http.get<DifyModelMapping[]>('/dify/workflows/model-mappings'),
   upsertModelMapping: (data: Omit<DifyModelMapping, 'id' | 'workspaceId'>) =>
     http.post<DifyModelMapping>('/dify/workflows/model-mappings', data),

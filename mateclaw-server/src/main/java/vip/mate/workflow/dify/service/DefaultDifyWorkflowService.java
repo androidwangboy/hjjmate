@@ -10,6 +10,8 @@ package vip.mate.workflow.dify.service;
 // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：实现草稿与发布版本隔离：发布生成不可变修订，正式运行取发布快照、调试运行取草稿；代码来源：AI生成
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+// 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：中止待审批运行时需按条件更新暂停行状态；代码来源：AI生成
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 // 修改人:祝奔；时间：2026-12-14T09:12:48.000Z；修改原因/内容：修正 IPage 导入路径为 core.metadata；代码来源：AI生成
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -69,6 +71,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     private final DifyWorkflowRevisionMapper revisionMapper;
     private final DifyNodeExecutionMapper nodeExecutionMapper;
     private final DifyConversationStateMapper conversationStateMapper;
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：注入暂停状态 Mapper，人工审批挂起时落暂停行；代码来源：AI生成
+    private final DifyPauseStateMapper pauseStateMapper;
     private final PayloadStore payloadStore;
     private final DifyLlmPort llmPort;
     private final DifyHttpPort httpPort;
@@ -584,6 +588,15 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     @Transactional
     public DifyRunExecutionResponse abortRun(long workspaceId, long runId) {
         DifyWorkflowRunEntity run = requireRun(workspaceId, runId);
+        // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：中止待审批运行时同步取消其暂停行，避免收件箱残留可审批的僵尸待办；代码来源：AI生成
+        if (DifyRunStates.WAITING_APPROVAL.equals(run.getState()) && run.getPauseRef() != null) {
+            pauseStateMapper.update(new LambdaUpdateWrapper<DifyPauseStateEntity>()
+                    .eq(DifyPauseStateEntity::getId, run.getPauseRef())
+                    .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_PENDING)
+                    .set(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_CANCELLED)
+                    .set(DifyPauseStateEntity::getResumedAt, LocalDateTime.now()));
+            run.setPauseRef(null);
+        }
         run.setState("ABORTED");
         run.setCompletedAt(LocalDateTime.now());
         runMapper.updateById(run);
@@ -632,9 +645,18 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         if (run.getStartedAt() != null && run.getCompletedAt() != null) {
             elapsed = Math.max(0, Duration.between(run.getStartedAt(), run.getCompletedAt()).toMillis());
         }
+        // 修改人:祝奔；时间：2026-12-15T04:30:00.000Z；修改原因/内容：待审批运行带出审批人，供运行记录展示"待 xxx 审批"；代码来源：AI生成
+        String approver = null;
+        if (DifyRunStates.WAITING_APPROVAL.equals(run.getState()) && run.getPauseRef() != null) {
+            DifyPauseStateEntity pause = pauseStateMapper.selectById(run.getPauseRef());
+            if (pause != null) {
+                approver = pause.getApprover();
+            }
+        }
         return new DifyWorkflowRunSummary(
                 run.getId(), run.getRunType(), run.getState(), run.getCreatedBy(),
-                run.getStartedAt(), run.getCompletedAt(), elapsed, run.getMode(), run.getErrorMessage());
+                run.getStartedAt(), run.getCompletedAt(), elapsed, run.getMode(), run.getErrorMessage(),
+                approver);
     }
 
     private DifyWorkflowEntity requireWorkflow(long workspaceId, long id) {
@@ -797,19 +819,26 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
                 DifyRunContext updated = new DifyRunContext(
                         context.graphJson(), context.inputsJson(), result.failedNodeId());
                 run.setInputRef(payloadStore.storeJson(run.getWorkspaceId(), updated));
-                // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：协作式停止的流式运行落为 ABORTED，避免被 FAILED 覆盖；代码来源：AI生成
-                run.setState(sink.isStopRequested() ? "ABORTED"
-                        : result.succeeded() ? "COMPLETED" : "FAILED");
-                run.setErrorMessage(result.errorMessage());
-                run.setOutputRef(payloadStore.storeJson(run.getWorkspaceId(), result.outputs()));
-                run.setCompletedAt(LocalDateTime.now());
+                // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：暂停运行落 WAITING_APPROVAL、不写终态时间，并持久化断点与待审产物；代码来源：AI生成
+                if (result.paused()) {
+                    persistPause(run, result);
+                } else {
+                    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：协作式停止的流式运行落为 ABORTED，避免被 FAILED 覆盖；代码来源：AI生成
+                    run.setState(sink.isStopRequested() ? "ABORTED"
+                            : result.succeeded() ? "COMPLETED" : "FAILED");
+                    run.setErrorMessage(result.errorMessage());
+                    run.setOutputRef(payloadStore.storeJson(run.getWorkspaceId(), result.outputs()));
+                    run.setCompletedAt(LocalDateTime.now());
+                }
                 runMapper.updateById(run);
 
                 writeConversationVariables(run, pool);
             });
             List<DifyNodeExecutionEntity> executions = nodeExecutions(run.getId());
+            // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：暂停运行无最终输出，避免读取空 outputRef；代码来源：AI生成
+            String outputJson = run.getOutputRef() == null ? null : payloadStore.readString(run.getOutputRef());
             return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
-                    result.failedNodeId(), payloadStore.readString(run.getOutputRef()),
+                    result.failedNodeId(), outputJson,
                     executions, elapsedMs(run, executions));
         } catch (Exception e) {
             transactionTemplate().executeWithoutResult(status -> {
@@ -822,6 +851,35 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             return new DifyRunExecutionResponse(run.getId(), run.getState(), run.getErrorMessage(),
                     startNodeId, null, executions, elapsedMs(run, executions));
         }
+    }
+
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：持久化人工审批暂停行，产物与引擎快照走 PayloadStore，运行记录关联 pauseRef；代码来源：AI生成
+    private void persistPause(DifyWorkflowRunEntity run, DifyRunResult result) {
+        DifyPauseRequest request = result.pauseRequest();
+        if (request == null || result.engineSnapshot() == null) {
+            throw new IllegalStateException("人工审批暂停缺少元数据或断点快照");
+        }
+        DifyPauseStateEntity pause = new DifyPauseStateEntity();
+        pause.setRunId(run.getId());
+        pause.setWorkflowId(run.getWorkflowId());
+        pause.setWorkspaceId(run.getWorkspaceId());
+        pause.setNodeId(result.engineSnapshot().pausedNodeId());
+        pause.setNodeTitle(request.nodeTitle());
+        pause.setPauseToken(request.pauseToken());
+        pause.setApprover(request.approver());
+        pause.setStatus(DifyRunStates.PAUSE_PENDING);
+        pause.setProductRef(payloadStore.storeJson(run.getWorkspaceId(), request.material()));
+        pause.setEngineStateRef(payloadStore.storeJson(run.getWorkspaceId(), result.engineSnapshot()));
+        pause.setStateJson(request.nodeTitle());
+        pause.setPausedAt(LocalDateTime.now());
+        if (request.timeoutSecs() != null && request.timeoutSecs() > 0) {
+            pause.setResumeDeadline(pause.getPausedAt().plusSeconds(request.timeoutSecs()));
+        }
+        pauseStateMapper.insert(pause);
+
+        run.setState(DifyRunStates.WAITING_APPROVAL);
+        run.setErrorMessage(null);
+        run.setPauseRef(pause.getId());
     }
 
     /** advanced-chat 会话变量跨 run 写回；按 (workspace, workflow, conversation, name)  upsert。 */

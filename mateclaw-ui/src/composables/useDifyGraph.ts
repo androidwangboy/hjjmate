@@ -152,9 +152,12 @@ export function buildGraph(json: string): {
 
   const nodes: Node<DifyNodeData>[] = raw.nodes.map((n) => {
     const nodeType = String(n.data?.type ?? 'unknown')
-    const branchHandles = nodeType === 'if-else' && Array.isArray(n.data?.cases)
-      ? (n.data!.cases as Array<Record<string, unknown>>).map((c) => String(c.case_id ?? ''))
-      : []
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：human 节点固定生成 approve/reject 两个分支手柄；代码来源：AI生成
+    const branchHandles = nodeType === 'human'
+      ? ['approve', 'reject']
+      : nodeType === 'if-else' && Array.isArray(n.data?.cases)
+        ? (n.data!.cases as Array<Record<string, unknown>>).map((c) => String(c.case_id ?? ''))
+        : []
     // 迭代入口是 44x48 的小标记，其余节点使用统一默认尺寸；显式 style 是拖拽缩放生效的前提。
     const defaultWidth = nodeType === 'iteration-start' ? 44 : NODE_WIDTH
     const defaultHeight = nodeType === 'iteration-start' ? 48 : NODE_HEIGHT
@@ -264,6 +267,12 @@ const DEFAULT_DATA: Record<string, Record<string, unknown>> = {
   llm: { type: 'llm', title: 'LLM', model: { provider: 'openai', name: 'gpt-4' }, prompt_template: [] },
   agent: { type: 'agent', title: 'Expert', agent_id: '', agent_name: '', prompt: '', output_format: 'text' },
   'if-else': { type: 'if-else', title: 'IF/ELSE', cases: [] },
+  // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：新增人工审批节点默认数据，含产物来源、审批人与双分支；代码来源：AI生成
+  human: {
+    type: 'human', title: '人工审批', desc: '',
+    material_selector: [], approver: '', timeout_secs: null,
+    branches: ['approve', 'reject'],
+  },
   code: { type: 'code', title: 'Code', code_language: 'python3', code: 'def main():\n    return {}', outputs: {}, variables: [] },
   'http-request': { type: 'http-request', title: 'HTTP', method: 'GET', url: '', headers: '{}', params: '{}' },
   // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：新增知识检索节点默认数据，包含单条输入变量与检索配置；代码来源：AI生成
@@ -492,6 +501,8 @@ export function nodeOutputKeys(node: DifyRawNode): string[] {
       if (data.output_format === 'json') fields.add('json')
       break
     case 'if-else': addAll(['result', 'selected_case_id']); break
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批节点输出键与服务端对齐，供下游专家引用；代码来源：AI生成
+    case 'human': addAll(['material', 'material_text', 'decision', 'comment', 'decided_by']); break
     case 'http-request': addAll(['status_code', 'body', 'headers', 'json']); break
     // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：输出键与服务端知识检索节点的 result/text/count 对齐；代码来源：AI生成
     case 'knowledge-retrieval': addAll(['result', 'text', 'count']); break

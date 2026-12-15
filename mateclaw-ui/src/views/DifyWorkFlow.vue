@@ -167,6 +167,8 @@
                 <button class="btn-ghost" :disabled="busy" @click="openRunHistory(selected)">{{ t('difyWorkflow.actions.runHistory') }}</button>
                 <!-- 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：画布顶部增加版本历史入口；代码来源：AI生成 -->
                 <button class="btn-ghost" :disabled="busy" @click="openVersionHistory()">{{ t('difyWorkflow.versionHistory') }}</button>
+                <!-- 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：画布顶部增加人工审批待办入口；代码来源：AI生成 -->
+                <button class="btn-ghost" @click="openApprovals">{{ t('difyWorkflow.approvals') }}</button>
               </div>
             </header>
 
@@ -408,6 +410,24 @@
                       :title="opt.description || opt.name"
                     >{{ opt.name }}</option>
                   </select>
+                </label>
+                <!-- 修改人:祝奔；时间：2026-12-15T04:05:00.000Z；修改原因/内容：审批人下拉单选，数据来自工作区成员接口；代码来源：AI生成 -->
+                <label v-else-if="field.type === 'approver'" class="field">
+                  <span>{{ t(`difyWorkflow.fields.${field.key}`) }}</span>
+                  <el-select
+                    :model-value="String(fieldValue(field) ?? '')"
+                    filterable
+                    clearable
+                    :placeholder="t('difyWorkflow.fields.selectApprover')"
+                    @change="onApproverSelect(field, $event)"
+                  >
+                    <el-option
+                      v-for="opt in approverOptions"
+                      :key="String(opt.userId)"
+                      :label="opt.nickname ? `${opt.nickname} (${opt.username})` : opt.username"
+                      :value="opt.username"
+                    />
+                  </el-select>
                 </label>
                 <!-- 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：新增 MCP 节点级联配置：连接下拉、工具单选与按 schema 生成的入参编辑；代码来源：AI生成 -->
                 <label v-else-if="field.type === 'mcpServer'" class="field">
@@ -713,6 +733,80 @@
       </div>
     </div>
 
+    <!-- 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批待办弹框：分页列表、日期筛选、产物详情与通过/驳回；代码来源：AI生成 -->
+    <div v-if="approvalOpen" class="modal-backdrop" @click.self="approvalOpen = false">
+      <div class="modal approval-modal">
+        <div class="modal-title">{{ t('difyWorkflow.approvalTitle') }}</div>
+        <div class="publish-hint">{{ t('difyWorkflow.approvalHint') }}</div>
+        <div class="approval-toolbar">
+          <el-date-picker
+            v-model="approvalDateRange"
+            type="daterange"
+            range-separator="–"
+            :start-placeholder="t('difyWorkflow.approvalStartDate')"
+            :end-placeholder="t('difyWorkflow.approvalEndDate')"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            :clearable="false"
+            size="small"
+            @change="onApprovalDateChange"
+          />
+          <button class="btn-ghost" :disabled="approvalLoading" @click="void loadApprovals()">{{ t('difyWorkflow.refresh') }}</button>
+        </div>
+        <div class="approval-body">
+          <div class="approval-list">
+            <div v-if="approvalLoading" class="diag-empty">{{ t('difyWorkflow.approvalLoading') }}</div>
+            <div v-else-if="!approvalRows.length" class="diag-empty">{{ t('difyWorkflow.approvalEmpty') }}</div>
+            <button
+              v-for="row in approvalRows"
+              :key="row.pauseId"
+              class="approval-row"
+              :class="{ 'approval-row--active': approvalSelectedId === row.pauseId }"
+              @click="openApprovalDetail(row)"
+            >
+              <span class="approval-row-title">{{ row.nodeTitle || row.nodeId }}</span>
+              <span class="approval-row-meta">{{ row.workflowName || t('difyWorkflow.unnamed') }}</span>
+              <span class="approval-row-meta">{{ formatDateTime(row.pausedAt) }} · {{ row.createdBy || 'system' }}</span>
+              <span class="approval-row-status" :class="approvalStatusClass(row)">{{ approvalStatusText(row) }}</span>
+            </button>
+            <div class="approval-pager">
+              <McPagination
+                v-model:page="approvalPage"
+                v-model:size="approvalSize"
+                :total="approvalTotal"
+                :sizes="[10, 15, 20, 50]"
+                @change="void loadApprovals()"
+              />
+            </div>
+          </div>
+          <div class="approval-detail">
+            <template v-if="approvalDetail">
+              <div class="approval-detail-head">
+                <div class="approval-detail-title">{{ t('difyWorkflow.approvalDetailTitle') }}</div>
+                <div class="approval-detail-sub">
+                  {{ t('difyWorkflow.approvalWorkflow') }}: {{ approvalDetail.workflowName || t('difyWorkflow.unnamed') }}
+                  · {{ t('difyWorkflow.approvalApprover') }}: {{ approvalDetail.approver || '-' }}
+                </div>
+              </div>
+              <pre class="approval-material">{{ approvalDetail.materialText || '—' }}</pre>
+              <div v-if="approvalDetail.status !== 'PENDING'" class="approval-hint">
+                {{ approvalStatusText(approvalDetail) }} · {{ approvalDetail.decidedBy || '' }}
+              </div>
+              <label class="field">
+                <span>{{ t('difyWorkflow.approvalComment') }}</span>
+                <textarea v-model="approvalComment" rows="3" :disabled="approvalBusy || approvalDetail.status !== 'PENDING'" />
+              </label>
+              <div v-if="approvalDetail.status === 'PENDING'" class="modal-actions">
+                <button class="btn-ghost" :disabled="approvalBusy" @click="submitApproval('REJECT')">{{ t('difyWorkflow.approvalReject') }}</button>
+                <button class="btn-primary" :disabled="approvalBusy" @click="submitApproval('APPROVE')">{{ t('difyWorkflow.approvalApprove') }}</button>
+              </div>
+            </template>
+            <div v-else class="diag-empty">{{ t('difyWorkflow.selectNode') }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div v-if="childNodeModalOpen" class="modal-backdrop" @click.self="childNodeModalOpen = false">
       <div class="modal">
         <div class="modal-title">{{ t('difyWorkflow.selectChildNode') }}</div>
@@ -894,8 +988,9 @@
               </span>
               <span class="history-row-meta">
                 <span class="history-elapsed">{{ formatDuration(run.elapsedMs) }}</span>
-                <span class="history-status" :class="run.state === 'COMPLETED' ? 'ok' : 'error'">
-                  {{ run.state === 'COMPLETED' ? t('difyWorkflow.historySuccess') : t('difyWorkflow.historyFailed') }}
+                <!-- 修改人:祝奔；时间：2026-12-15T04:30:00.000Z；修改原因/内容：待审批运行展示"待 xxx 审批"而非失败；代码来源：AI生成 -->
+                <span class="history-status" :class="runStatusClass(run.state)">
+                  {{ runStatusText(run) }}
                 </span>
                 <span class="history-mode" :class="{ 'history-mode--debug': run.runType === 'DEBUG' }">
                   {{ run.runType === 'DEBUG' ? t('difyWorkflow.historyDebug') : t('difyWorkflow.historyPublished') }}
@@ -965,7 +1060,8 @@
           <div v-if="!detailData" class="diag-empty">{{ t('difyWorkflow.noRunDetails') }}</div>
           <template v-else>
             <div class="detail-summary">
-              <div><span>{{ t('difyWorkflow.runState') }}</span><b :class="detailData.state === 'COMPLETED' ? 'ok' : 'error'">{{ detailData.state }}</b></div>
+              <!-- 修改人:祝奔；时间：2026-12-15T04:30:00.000Z；修改原因/内容：运行详情状态文案与列表保持一致；代码来源：AI生成 -->
+              <div><span>{{ t('difyWorkflow.runState') }}</span><b :class="runStatusClass(detailData.state)">{{ runStatusText(detailData) }}</b></div>
               <div><span>{{ t('difyWorkflow.totalElapsed') }}</span><b>{{ formatDuration(detailData.elapsedMs) }}</b></div>
               <div v-if="detailData.failedNodeId">
                 <span>{{ t('difyWorkflow.failedNode') }}</span>
@@ -1080,6 +1176,11 @@ import {
   mcpApi,
   modelApi,
   wikiApi,
+  // 修改人:祝奔；时间：2026-12-15T04:05:00.000Z；修改原因/内容：引入工作区成员 API 供审批人下拉使用；代码来源：AI生成
+  workspaceTeamApi,
+  // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：引入人工审批 DTO 类型；代码来源：AI生成
+  type DifyApprovalSummary,
+  type DifyApprovalDetail,
   type McpToolDescriptor,
   type DifyCompileResult,
   type DifyImportDiagnostic,
@@ -1209,6 +1310,9 @@ const expandedRounds = ref<Set<string>>(new Set())
 const hasRunTrace = ref(false)
 const modelOptions = ref<Array<{ provider: string; modelName: string; label: string; value: string }>>([])
 const expertOptions = ref<Array<{ id: string | number; name: string; description?: string }>>([])
+// 修改人:祝奔；时间：2026-12-15T04:05:00.000Z；修改原因/内容：工作区成员列表，供人工审批节点审批人单选；代码来源：AI生成
+interface ApproverOption { userId: string | number; username: string; nickname: string; role: string }
+const approverOptions = ref<ApproverOption[]>([])
 // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：加载当前项目知识库列表供知识检索节点单选；代码来源：AI生成
 const kbOptions = ref<Array<{ id: string | number; name: string }>>([])
 // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：新增 MCP 连接/工具/入参级联配置状态；代码来源：AI生成
@@ -1230,6 +1334,26 @@ const mcpArgMenuIndex = ref<number | null>(null)
 const mcpArgSearch = ref('')
 const childNodeTarget = ref<{ iterationId: string; startNodeId: string } | null>(null)
 const childNodeModalOpen = ref(false)
+
+// 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批弹框状态、默认近 7 天日期范围与分页；代码来源：AI生成
+function defaultApprovalDateRange(): [string, string] {
+  const end = new Date()
+  const start = new Date(end)
+  start.setDate(start.getDate() - 6)
+  const fmt = (v: Date) => `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`
+  return [fmt(start), fmt(end)]
+}
+const approvalOpen = ref(false)
+const approvalLoading = ref(false)
+const approvalBusy = ref(false)
+const approvalRows = ref<DifyApprovalSummary[]>([])
+const approvalTotal = ref(0)
+const approvalPage = ref(1)
+const approvalSize = ref(15)
+const approvalDateRange = ref<[string, string]>(defaultApprovalDateRange())
+const approvalSelectedId = ref<string | null>(null)
+const approvalDetail = ref<DifyApprovalDetail | null>(null)
+const approvalComment = ref('')
 
 // 自定义节点缩放：拖动中只改画布尺寸，松手后同步草稿，避免频繁重建图导致手柄丢失。
 provide(difyNodeResizeKey, ({ id, width, height, persist }) => {
@@ -1259,8 +1383,10 @@ const nodeTypes = { dify: markRaw(DifyNode) }
 const defaultEdgeOptions = { type: 'default' as const, style: { stroke: 'var(--mc-border)', strokeWidth: 2 } }
 //去掉'template-transform'节点
 // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：画布新增 MCP 节点入口；代码来源：AI生成
-const addableTypes = ['start', 'end', 'answer', 'llm', 'agent', 'if-else', 'code', 'http-request', 'iteration', 'knowledge-retrieval', 'mcp']
-const addableChildTypes = addableTypes.filter((type) => type !== 'start' && type !== 'iteration')
+// 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：画布新增人工审批节点入口；代码来源：AI生成
+const addableTypes = ['start', 'end', 'answer', 'llm', 'agent', 'if-else', 'code', 'http-request', 'iteration', 'knowledge-retrieval', 'mcp', 'human']
+// 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：迭代子节点禁止放置人工审批，避免断点无法冒泡；代码来源：AI生成
+const addableChildTypes = addableTypes.filter((type) => type !== 'start' && type !== 'iteration' && type !== 'human')
 
 const selectedNode = computed<any | null>(
   () => nodes.value.find((n) => n.id === selectedNodeId.value) ?? null)
@@ -1304,7 +1430,8 @@ const startVariables = computed<Array<Record<string, any>>>(() => {
 
 // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：字段定义增加知识库单选、本地化下拉与最大行数限制；代码来源：AI生成
 // 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：字段类型增加 MCP 连接、工具与入参三类；代码来源：AI生成
-type NodeFieldType = 'text' | 'number' | 'boolean' | 'textarea' | 'select' | 'localizedSelect' | 'kb' | 'model' | 'agent' | 'json' | 'vars' | 'prompts' | 'textWithVars' | 'selector' | 'conditions' | 'mcpServer' | 'mcpTool' | 'mcpArgs'
+// 修改人:祝奔；时间：2026-12-15T04:05:00.000Z；修改原因/内容：字段类型新增 approver 成员单选；代码来源：AI生成
+type NodeFieldType = 'text' | 'number' | 'boolean' | 'textarea' | 'select' | 'localizedSelect' | 'kb' | 'model' | 'agent' | 'json' | 'vars' | 'prompts' | 'textWithVars' | 'selector' | 'conditions' | 'mcpServer' | 'mcpTool' | 'mcpArgs' | 'approver'
 interface NodeField {
   key: string
   path: string
@@ -1384,6 +1511,13 @@ const NODE_FIELDS: Record<string, NodeField[]> = {
   ],
   answer: [
     { key: 'answer', path: 'answer', type: 'textWithVars' }
+  ],
+  // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批节点属性：待审产物来源、审批人、超时秒数；代码来源：AI生成
+  // 修改人:祝奔；时间：2026-12-15T04:05:00.000Z；修改原因/内容：审批人改为工作区成员下拉单选；代码来源：AI生成
+  human: [
+    { key: 'materialSelector', path: 'material_selector', type: 'selector' },
+    { key: 'approver', path: 'approver', type: 'approver' },
+    { key: 'timeoutSecs', path: 'timeout_secs', type: 'number', min: 0 },
   ],
   end: [{ key: 'outputs', path: 'outputs', type: 'vars' }],
 }
@@ -2367,6 +2501,107 @@ async function openHistoryRunDetail(runId: string) {
 }
 
 // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史抽屉的查询、查看、应用与导出逻辑；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批待办列表、详情读取与通过/驳回处理；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-15T04:30:00.000Z；修改原因/内容：运行记录状态文案：待审批展示审批人，其余按成功/失败展示；代码来源：AI生成
+function runStatusClass(state: string): string {
+  if (state === 'COMPLETED') return 'ok'
+  if (state === 'WAITING_APPROVAL') return 'pending'
+  if (state === 'RUNNING') return 'running'
+  return 'error'
+}
+
+function runStatusText(run: { state: string; approver?: string | null }): string {
+  if (run.state === 'COMPLETED') return t('difyWorkflow.historySuccess')
+  if (run.state === 'WAITING_APPROVAL') {
+    return run.approver
+      ? t('difyWorkflow.historyWaitingApprovalBy', { name: run.approver })
+      : t('difyWorkflow.historyWaitingApproval')
+  }
+  if (run.state === 'RUNNING') return t('difyWorkflow.historyRunning')
+  return t('difyWorkflow.historyFailed')
+}
+
+function approvalStatusText(row: { status?: string | null; decision?: string | null }): string {
+  const decision = String(row.decision ?? '').toUpperCase()
+  if (decision === 'APPROVED') return t('difyWorkflow.approvalDecisionApproved')
+  if (decision === 'REJECTED') return t('difyWorkflow.approvalDecisionRejected')
+  if (String(row.status ?? '').toUpperCase() === 'PENDING') return t('difyWorkflow.approvalDecisionPending')
+  return String(row.status ?? '')
+}
+
+function approvalStatusClass(row: { status?: string | null; decision?: string | null }): string {
+  const decision = String(row.decision ?? '').toUpperCase()
+  if (decision === 'APPROVED') return 'ok'
+  if (decision === 'REJECTED') return 'error'
+  return 'pending'
+}
+
+function openApprovals() {
+  approvalPage.value = 1
+  approvalDateRange.value = defaultApprovalDateRange()
+  approvalSelectedId.value = null
+  approvalDetail.value = null
+  approvalComment.value = ''
+  approvalOpen.value = true
+  void loadApprovals()
+}
+
+function onApprovalDateChange() {
+  approvalPage.value = 1
+  void loadApprovals()
+}
+
+async function loadApprovals() {
+  approvalLoading.value = true
+  try {
+    const [startDate, endDate] = approvalDateRange.value ?? []
+    const res = await difyWorkflowApi.listApprovals({
+      startDate, endDate, page: approvalPage.value, size: approvalSize.value,
+    })
+    approvalRows.value = res.data?.records ?? []
+    approvalTotal.value = Number(res.data?.total ?? 0)
+  } catch {
+    approvalRows.value = []
+    approvalTotal.value = 0
+    notify(t('difyWorkflow.approvalLoadFailed'))
+  } finally {
+    approvalLoading.value = false
+  }
+}
+
+async function openApprovalDetail(row: DifyApprovalSummary) {
+  approvalSelectedId.value = row.pauseId
+  approvalComment.value = ''
+  try {
+    const res = await difyWorkflowApi.getApproval(row.pauseId)
+    approvalDetail.value = res.data ?? null
+  } catch {
+    approvalDetail.value = null
+    notify(t('difyWorkflow.approvalLoadFailed'))
+  }
+}
+
+async function submitApproval(decision: 'APPROVE' | 'REJECT') {
+  const detail = approvalDetail.value
+  if (!detail || approvalBusy.value) return
+  approvalBusy.value = true
+  try {
+    await difyWorkflowApi.decideApproval(detail.pauseId, {
+      decision,
+      comment: approvalComment.value,
+    })
+    notify(decision === 'APPROVE' ? t('difyWorkflow.approvalApprovedToast') : t('difyWorkflow.approvalRejectedToast'))
+    await loadApprovals()
+    const refreshed = await difyWorkflowApi.getApproval(detail.pauseId)
+    approvalDetail.value = refreshed.data ?? null
+    approvalComment.value = ''
+  } catch {
+    notify(t('difyWorkflow.approvalDecideFailed'))
+  } finally {
+    approvalBusy.value = false
+  }
+}
+
 function openVersionHistory() {
   if (!selected.value || busy.value) return
   // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：重新打开版本历史时先退出上一轮查看态；代码来源：AI生成
@@ -2916,6 +3151,10 @@ async function sendDebug() {
   on('node_complete', (data) => {
     if (data?.nodeId) setNodeRunStatus(String(data.nodeId), String(data.status ?? 'SUCCEEDED'))
   })
+  // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：收到人工审批待办事件时提示用户前往审批入口；代码来源：AI生成
+  on('approval_required', () => {
+    notify(t('difyWorkflow.approvalRequired'))
+  })
   on('content_delta', (data) => {
     const delta = typeof data?.delta === 'string' ? data.delta : ''
     if (!delta) return
@@ -2939,9 +3178,12 @@ async function sendDebug() {
       executions,
     }
     placeholder.meta = meta
-    placeholder.content = meta.state === 'FAILED'
-      ? `${t('difyWorkflow.debugFailed')}: ${data?.errorMessage ?? ''}`
-      : formatDebugContent(data?.outputJson ?? content)
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：WAITING_APPROVAL 终态展示待审批提示而非空输出；代码来源：AI生成
+    placeholder.content = meta.state === 'WAITING_APPROVAL'
+      ? t('difyWorkflow.waitingApprovalHint')
+      : meta.state === 'FAILED'
+        ? `${t('difyWorkflow.debugFailed')}: ${data?.errorMessage ?? ''}`
+        : formatDebugContent(data?.outputJson ?? content)
     // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行返回后按真实节点状态着色并保存详情数据；代码来源：AI生成
     applyRunTrace(executions, meta.failedNodeId)
     debugRunning.value = false
@@ -3152,6 +3394,14 @@ function onAgentSelect(event: Event) {
   writeNodeData(data)
 }
 
+// 修改人:祝奔；时间：2026-12-15T04:05:00.000Z；修改原因/内容：审批人单选写入用户名（与后端按 username 鉴权对齐），清空表示任意成员可审批；代码来源：AI生成
+function onApproverSelect(field: NodeField, selected: string | number | null) {
+  const data = { ...rawNodeData() }
+  const username = selected == null || selected === '' ? '' : String(selected)
+  setByPath(data, field.path, username)
+  writeNodeData(data)
+}
+
 function onModelSelect(event: Event) {
   try {
     const [provider, name] = JSON.parse((event.target as HTMLSelectElement).value) as string[]
@@ -3355,6 +3605,23 @@ async function loadExpertOptions() {
       .filter((o) => o.id !== undefined && o.id !== null && o.name)
   } catch {
     expertOptions.value = []
+  }
+}
+
+// 修改人:祝奔；时间：2026-12-15T04:05:00.000Z；修改原因/内容：加载工作区成员作为审批人候选项，空审批人表示工作区成员均可审批；代码来源：AI生成
+async function loadApproverOptions() {
+  try {
+    const res: any = await workspaceTeamApi.listMembers(workspaceId())
+    approverOptions.value = ((res?.data ?? []) as Array<Record<string, any>>)
+      .map((m) => ({
+        userId: m.userId,
+        username: String(m.username ?? ''),
+        nickname: String(m.nickname ?? ''),
+        role: String(m.role ?? ''),
+      }))
+      .filter((o) => o.username)
+  } catch {
+    approverOptions.value = []
   }
 }
 
@@ -3562,7 +3829,8 @@ function restoreMcpArgs() {
 
 onMounted(async () => {
   await reload()
-  await Promise.all([loadModelOptions(), loadExpertOptions(), loadKBs(), loadMcpServers()])
+  // 修改人:祝奔；时间：2026-12-15T04:05:00.000Z；修改原因/内容：并行加载工作区成员供审批人单选；代码来源：AI生成
+  await Promise.all([loadModelOptions(), loadExpertOptions(), loadKBs(), loadMcpServers(), loadApproverOptions()])
 })
 </script>
 
@@ -3778,6 +4046,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .detail-summary span { color: var(--mc-text-tertiary); }
 .detail-summary b.ok { color: #22c55e; }
 .detail-summary b.error { color: #ef4444; }
+/* 修改人:祝奔；时间：2026-12-15T04:30:00.000Z；修改原因/内容：运行详情待审批/运行中状态色；代码来源：AI生成 */
+.detail-summary b.pending { color: #b7950b; }
+.detail-summary b.running { color: #3b82f6; }
 .detail-node { margin-bottom: 8px; border: 1px solid var(--mc-border-light); border-radius: 8px; overflow: hidden; }
 .detail-node--error { border-color: rgba(239,68,68,.5); }
 .detail-node-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; border: 0; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; font-size: 12px; text-align: left; }
@@ -3831,6 +4102,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .history-status, .history-mode { flex: none; padding: 2px 7px; border-radius: 999px; font-size: 10px; }
 .history-status.ok { background: rgba(34,197,94,.12); color: #22c55e; }
 .history-status.error { background: rgba(239,68,68,.12); color: #ef4444; }
+/* 修改人:祝奔；时间：2026-12-15T04:30:00.000Z；修改原因/内容：待审批/运行中状态徽标样式；代码来源：AI生成 */
+.history-status.pending { background: rgba(234,179,8,.14); color: #b7950b; }
+.history-status.running { background: rgba(59,130,246,.12); color: #3b82f6; }
 .history-mode { background: var(--mc-bg-muted); color: var(--mc-text-secondary); }
 .history-mode--debug { background: rgba(59,130,246,.12); color: #3b82f6; }
 /* 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史列表、操作菜单与画布查看态提示样式；代码来源：AI生成 */
@@ -3855,5 +4129,26 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .version-menu button:hover { background: var(--mc-bg-muted); color: var(--mc-primary); }
 .version-pager { display: flex; justify-content: center; flex: none; padding: 8px 12px 12px; border-top: 1px solid var(--mc-border-light); }
 .version-view-banner { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 10px; padding: 6px 12px; border: 1px solid var(--mc-primary); border-radius: 999px; background: var(--mc-bg-elevated); box-shadow: var(--mc-shadow-soft); color: var(--mc-primary); font-size: 12px; white-space: nowrap; }
+/* 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批弹框：工具栏、待办列表、详情与状态徽标样式；代码来源：AI生成 */
+.approval-modal { width: min(1000px, 94vw); }
+.approval-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 12px 8px; }
+.approval-body { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 12px; max-height: 70vh; }
+.approval-list { display: flex; flex-direction: column; gap: 6px; min-height: 200px; max-height: 70vh; overflow: auto; padding-right: 4px; }
+.approval-row { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px 10px; border: 1px solid var(--mc-border-light); border-radius: 8px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; text-align: left; font-family: inherit; }
+.approval-row:hover { border-color: var(--mc-primary); background: var(--mc-primary-bg); }
+.approval-row--active, .approval-row--active:hover { border-color: var(--mc-primary); box-shadow: inset 3px 0 0 var(--mc-primary); }
+.approval-row-title { font-size: 13px; font-weight: 600; }
+.approval-row-meta { font-size: 11px; color: var(--mc-text-tertiary); }
+.approval-row-status { align-self: flex-start; margin-top: 2px; padding: 1px 6px; border-radius: 999px; font-size: 10px; }
+.approval-row-status.ok { background: rgba(34,197,94,.12); color: #22c55e; }
+.approval-row-status.error { background: rgba(239,68,68,.12); color: #ef4444; }
+.approval-row-status.pending { background: rgba(234,179,8,.14); color: #b7950b; }
+.approval-pager { display: flex; justify-content: center; padding: 8px 0; }
+.approval-detail { display: flex; flex-direction: column; min-height: 200px; max-height: 70vh; overflow: auto; border: 1px solid var(--mc-border-light); border-radius: 8px; padding: 12px; }
+.approval-detail-head { margin-bottom: 8px; }
+.approval-detail-title { font-size: 13px; font-weight: 700; color: var(--mc-text-primary); }
+.approval-detail-sub { margin-top: 3px; font-size: 11px; color: var(--mc-text-tertiary); }
+.approval-material { flex: 1; margin: 0; padding: 10px; max-height: 44vh; overflow: auto; border-radius: 6px; background: var(--mc-bg-muted); color: var(--mc-text-primary); font-family: monospace; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.approval-hint { margin-top: 6px; font-size: 11px; color: var(--mc-text-secondary); }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 16px; border-radius: 6px; z-index: 3000; }
 </style>

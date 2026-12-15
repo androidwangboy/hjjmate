@@ -28,6 +28,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import vip.mate.common.result.R;
+// 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：引入人工审批 DTO 与服务；代码来源：AI生成
+import vip.mate.workflow.dify.api.dto.DifyApprovalDetail;
+import vip.mate.workflow.dify.api.dto.DifyApprovalRequest;
+import vip.mate.workflow.dify.api.dto.DifyApprovalSummary;
+import vip.mate.workflow.dify.service.DifyApprovalService;
 import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
 import vip.mate.workflow.dify.api.dto.DifyPublishRequest;
 import vip.mate.workflow.dify.api.dto.DifyPublishResult;
@@ -69,6 +74,8 @@ public class DifyWorkflowController {
     private final DifyWorkflowService workflowService;
     // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：注入流式运行注册表，并参照 ChatController 使用虚拟线程执行图；代码来源：AI生成
     private final DifyRunStreamRegistry streamRegistry;
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：注入人工审批服务；代码来源：AI生成
+    private final DifyApprovalService approvalService;
     private final ExecutorService sseExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     @Operation(summary = "List Dify workflows in the workspace")
@@ -315,6 +322,51 @@ public class DifyWorkflowController {
         data.put("runId", runId);
         data.put("stopRequested", true);
         return R.ok(data);
+    }
+
+    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批收件箱：分页列表、详情与幂等决策端点；代码来源：AI生成
+    @Operation(summary = "List Dify approvals pending for current user (paginated)")
+    @GetMapping("/approvals")
+    @RequireWorkspaceRole("viewer")
+    public R<Map<String, Object>> listApprovals(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                                Authentication auth,
+                                                @RequestParam(required = false) String status,
+                                                @RequestParam(required = false)
+                                                @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+                                                @RequestParam(required = false)
+                                                @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+                                                @RequestParam(defaultValue = "1") int page,
+                                                @RequestParam(defaultValue = "15") int size) {
+        String username = auth == null ? null : auth.getName();
+        IPage<DifyApprovalSummary> result = approvalService.listInbox(
+                workspaceId, username, status, startDate, endDate, page, size);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("records", result.getRecords());
+        data.put("total", result.getTotal());
+        data.put("page", result.getCurrent());
+        data.put("size", result.getSize());
+        return R.ok(data);
+    }
+
+    @Operation(summary = "Get Dify approval detail with reviewable material")
+    @GetMapping("/approvals/{pauseId}")
+    @RequireWorkspaceRole("viewer")
+    public R<DifyApprovalDetail> getApproval(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                             Authentication auth,
+                                             @PathVariable long pauseId) {
+        String username = auth == null ? null : auth.getName();
+        return R.ok(approvalService.getDetail(workspaceId, username, pauseId));
+    }
+
+    @Operation(summary = "Approve or reject a Dify approval")
+    @PostMapping("/approvals/{pauseId}/decide")
+    @RequireWorkspaceRole("viewer")
+    public R<DifyRunExecutionResponse> decideApproval(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                                      Authentication auth,
+                                                      @PathVariable long pauseId,
+                                                      @RequestBody DifyApprovalRequest request) {
+        String username = auth == null ? null : auth.getName();
+        return R.ok(approvalService.decide(workspaceId, username, pauseId, request));
     }
 
     @Operation(summary = "Get a Dify workflow run")
