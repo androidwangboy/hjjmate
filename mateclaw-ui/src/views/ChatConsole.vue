@@ -323,6 +323,7 @@ import { parseTeamMessageMetadata } from '@/composables/chat/messageMetadata'
 import RunOverviewPanel from '@/components/chat/RunOverviewPanel.vue'
 import { reconstructErrorInfo } from '@/types/chatError'
 import { reconcileMessages, extractMessages } from '@/utils/messageReconcile'
+// 修改人:祝奔；时间：2026-12-16T09:43:40.029Z；修改原因/内容：引入路由意图判断，修复从专家列表进入对话时专家显示错误；代码来源：AI生成
 import {
   buildChatRouteQuery,
   decideConversationResume,
@@ -330,6 +331,7 @@ import {
   readTeamRunRouteQuery,
   resolveConversationAgentSelection,
   resolveRouteHydrationQuery,
+  shouldStartNewConversationForRouteAgent,
 } from '@/utils/chatRouteHydration'
 import type {
   Conversation,
@@ -1346,6 +1348,8 @@ onActivated(async () => {
   // reached this component's own `agents` list otherwise, and stayed
   // invisible in the picker until a full page reload forced a fresh mount.
   await loadAgents()
+  // 修改人:祝奔；时间：2026-12-16T09:43:40.029Z；修改原因/内容：专家列表可能刚创建新专家，重新加载后再次按路由选择专家，避免新专家被校验丢弃后显示旧专家；代码来源：AI生成
+  await hydrateStateFromRoute()
   activityPollTimer = window.setInterval(pollActivity, ACTIVITY_POLL_MS)
   elapsedTickTimer = window.setInterval(() => {
     if (activeCronRuns.value.length > 0) elapsedNow.value = Date.now()
@@ -1711,8 +1715,20 @@ async function hydrateStateFromRoute() {
     conversations: conversations.value,
   })
 
+  // 修改人:祝奔；时间：2026-12-16T09:43:40.029Z；修改原因/内容：仅带 agentId 的跳转表示从专家列表发起新对话，先标记需要清除旧会话，防止轮询用旧会话的 agentId 覆盖新选中的专家；代码来源：AI生成
+  const startNewConversation = shouldStartNewConversationForRouteAgent({
+    routeAgentId: agentId,
+    routeConversationId: conversationId,
+    currentConversationId: currentConversationId.value,
+  })
+
   if (agentId && agentId !== String(selectedAgentId.value)) {
     selectedAgentId.value = agentId
+  }
+
+  // 修改人:祝奔；时间：2026-12-16T09:43:40.029Z；修改原因/内容：切换到新专家时同步开启新会话，保证右侧会话列表的专家过滤与头部展示保持一致；代码来源：AI生成
+  if (startNewConversation) {
+    newConversation()
   }
 
   if (conversationId && conversationId !== currentConversationId.value) {

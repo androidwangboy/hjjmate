@@ -37,6 +37,17 @@ export function resolveConversationAgentSelection(options: {
   return ''
 }
 
+// 修改人:祝奔；时间：2026-12-16T09:43:40.029Z；修改原因/内容：识别仅携带 agentId 的路由跳转，避免旧会话残留后轮询反向覆盖专家选择；代码来源：AI生成
+export function shouldStartNewConversationForRouteAgent(options: {
+  routeAgentId?: string
+  routeConversationId?: string
+  currentConversationId?: string
+}): boolean {
+  return !!options.routeAgentId
+    && !options.routeConversationId
+    && !!options.currentConversationId
+}
+
 export function readTeamRunRouteQuery(query: Record<string, unknown>): {
   teamRunId?: string
   taskId?: string

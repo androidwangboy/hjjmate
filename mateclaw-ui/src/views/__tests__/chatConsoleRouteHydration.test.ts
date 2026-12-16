@@ -7,6 +7,7 @@ import {
   readTeamRunRouteQuery,
   resolveConversationAgentSelection,
   resolveRouteHydrationQuery,
+  shouldStartNewConversationForRouteAgent,
 } from '@/utils/chatRouteHydration'
 
 const agents = [{ id: 'agent-visible' }]
@@ -70,6 +71,41 @@ describe('resolveConversationAgentSelection', () => {
     })
 
     expect(selected).toBe('2079862124313986')
+  })
+})
+
+// 修改人:祝奔；时间：2026-12-16T09:43:40.029Z；修改原因/内容：补充仅携带 agentId 的路由跳转判断用例，防止专家列表进入对话后旧会话残留导致专家显示错误；代码来源：AI生成
+describe('shouldStartNewConversationForRouteAgent', () => {
+  it('starts a fresh conversation when only an agent is supplied while a conversation is open', () => {
+    expect(shouldStartNewConversationForRouteAgent({
+      routeAgentId: 'agent-visible',
+      routeConversationId: '',
+      currentConversationId: 'conv-old',
+    })).toBe(true)
+  })
+
+  it('keeps an explicit conversation deep link untouched', () => {
+    expect(shouldStartNewConversationForRouteAgent({
+      routeAgentId: 'agent-visible',
+      routeConversationId: 'conv-listed',
+      currentConversationId: 'conv-old',
+    })).toBe(false)
+  })
+
+  it('does not mint a conversation on a fresh chat page', () => {
+    expect(shouldStartNewConversationForRouteAgent({
+      routeAgentId: 'agent-visible',
+      routeConversationId: '',
+      currentConversationId: '',
+    })).toBe(false)
+  })
+
+  it('ignores routes without an explicit agent', () => {
+    expect(shouldStartNewConversationForRouteAgent({
+      routeAgentId: '',
+      routeConversationId: '',
+      currentConversationId: 'conv-old',
+    })).toBe(false)
   })
 })
 
