@@ -187,8 +187,8 @@
                 :nodes="nodes"
                 :edges="edges"
                 :node-types="nodeTypes"
-                :nodes-draggable="!viewingRevision"
-                :nodes-connectable="!viewingRevision"
+                :nodes-draggable="!canvasReadonly"
+                :nodes-connectable="!canvasReadonly"
                 :elements-selectable="true"
                 :pan-on-drag="true"
                 :zoom-on-scroll="true"
@@ -251,8 +251,8 @@
           </section>
 
           <!-- 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：历史版本节点属性只读展示，允许选中节点查看；代码来源：AI生成 -->
-          <aside v-if="selectedNode" class="dify-inspector" :class="{ 'dify-inspector--readonly': Boolean(viewingRevision) }">
-            <fieldset class="inspector-fieldset" :disabled="Boolean(viewingRevision)">
+          <aside v-if="selectedNode" class="dify-inspector" :class="{ 'dify-inspector--readonly': canvasReadonly }">
+            <fieldset class="inspector-fieldset" :disabled="canvasReadonly">
             <div class="inspector-title">{{ t('difyWorkflow.properties') }}</div>
             <label class="field">
               <span>{{ t('difyWorkflow.nodeTitle') }}</span>
@@ -1163,7 +1163,7 @@
 <script setup lang="ts">
 import { computed, markRaw, onMounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { VueFlow, type Connection, type Node } from '@vue-flow/core'
+import { Position, VueFlow, type Connection, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import '@vue-flow/core/dist/style.css'
@@ -1328,6 +1328,15 @@ function defaultHistoryDateRange(): [string, string] {
 const historyDateRange = ref<[string, string]>(defaultHistoryDateRange())
 const historyLoading = ref(false)
 const detailData = ref<DebugMessageMeta | null>(null)
+// 修改人:祝奔；时间：2026-12-16T01:46:21.352Z；修改原因/内容：运行详情查看态缓存画布，进入详情时渲染本次执行的节点流程，返回时还原草稿画布；代码来源：AI生成
+interface DetailCanvasBackup {
+  nodes: any[]
+  edges: any[]
+  selectedNodeId: string | null
+  hasRunTrace: boolean
+}
+const detailCanvasBackup = ref<DetailCanvasBackup | null>(null)
+const canvasReadonly = computed(() => Boolean(viewingRevision.value) || drawerMode.value === 'detail')
 const expandedDetailNodes = ref<Set<string>>(new Set())
 // 修改人:祝奔；时间：2026-12-14T06:52:32.330Z；修改原因/内容：增加迭代容器与轮次的展开状态，供运行详情分组展示；代码来源：AI生成
 const expandedIterations = ref<Set<string>>(new Set())
@@ -1390,6 +1399,8 @@ const approvalMaterialHtml = computed(() =>
 
 // 自定义节点缩放：拖动中只改画布尺寸，松手后同步草稿，避免频繁重建图导致手柄丢失。
 provide(difyNodeResizeKey, ({ id, width, height, persist }) => {
+  // 修改人:祝奔；时间：2026-12-16T01:46:21.352Z；修改原因/内容：运行详情临时画布禁止缩放写回草稿；代码来源：AI生成
+  if (canvasReadonly.value) return
   const node = nodes.value.find((n) => String(n.id) === String(id))
   if (!node) return
   const style = (node.style && typeof node.style === 'object' && !Array.isArray(node.style))
@@ -1408,6 +1419,7 @@ provide(difyNodeResizeKey, ({ id, width, height, persist }) => {
 })
 
 provide(difyNodeAddChildKey, ({ iterationId, startNodeId }) => {
+  if (canvasReadonly.value) return
   childNodeTarget.value = { iterationId, startNodeId }
   childNodeModalOpen.value = true
 })
@@ -2153,7 +2165,7 @@ function closeMenus() {
 
 // 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：历史版本只读，统一禁用画布右键菜单避免误改草稿；代码来源：AI生成
 function onPaneContextMenu(event: MouseEvent) {
-  if (viewingRevision.value) return
+  if (canvasReadonly.value) return
   event.preventDefault()
   // 节点/连线上的右键由各自处理器负责，避免冒泡到画布后被“添加节点”菜单覆盖。
   const target = event.target as HTMLElement | null
@@ -2169,7 +2181,7 @@ function onPaneContextMenu(event: MouseEvent) {
 }
 
 function onEdgeContextMenu({ event, edge }: any) {
-  if (viewingRevision.value) return
+  if (canvasReadonly.value) return
   event.preventDefault()
   event.stopPropagation?.()
   openMenuId.value = null
@@ -2182,7 +2194,7 @@ function onEdgeContextMenu({ event, edge }: any) {
 }
 
 function onNodeContextMenu({ event, node }: any) {
-  if (viewingRevision.value) return
+  if (canvasReadonly.value) return
   event.preventDefault()
   event.stopPropagation?.()
   openMenuId.value = null
@@ -2762,7 +2774,11 @@ function closeDebugDrawer() {
 }
 
 watch(debugOpen, (open) => {
-  if (!open) disconnectDebugStream()
+  if (!open) {
+    // 修改人:祝奔；时间：2026-12-16T01:46:21.352Z；修改原因/内容：抽屉关闭时若还停留在运行详情，先还原画布再断开调试连接；代码来源：AI生成
+    leaveDetailCanvas()
+    disconnectDebugStream()
+  }
 })
 
 async function openDebug() {
@@ -3127,6 +3143,117 @@ function applyRunTrace(executions: DifyNodeExecution[], failedNodeId?: string | 
   hasRunTrace.value = true
 }
 
+// 修改人:祝奔；时间：2026-12-16T01:46:21.352Z；修改原因/内容：运行详情进入时以草稿图为布局底稿，仅渲染本次运行实际执行到的节点流程并按轨迹着色；代码来源：AI生成
+function renderDetailFlow(executions: DifyNodeExecution[]) {
+  const statusById = new Map<string, string>()
+  const statusRank: Record<string, number> = { SUCCEEDED: 0, COMPLETED: 0, SKIPPED: 1, RUNNING: 2, EXCEPTION: 3, FAILED: 4 }
+  executions.forEach((exec) => {
+    if (!exec.status) return
+    const nodeId = String(exec.nodeId)
+    const previous = statusById.get(nodeId)
+    if (!previous || (statusRank[exec.status] ?? 0) > (statusRank[previous] ?? 0)) statusById.set(nodeId, exec.status)
+  })
+  if (!statusById.size) {
+    nodes.value = []
+    edges.value = []
+    return
+  }
+  const base = buildGraph(viewingRevision.value?.graphJson ?? draftJson.value)
+  const keptIds = new Set(base.nodes.filter((n) => statusById.has(String(n.id))).map((n) => String(n.id)))
+  const detailNodes = base.nodes.filter((n) => keptIds.has(String(n.id))).map((n) => {
+    const parentId = String((n as any).parentNode ?? '')
+    const node: any = {
+      ...n,
+      draggable: false,
+      selectable: false,
+      data: { ...n.data, runStatus: statusById.get(String(n.id)) },
+    }
+    // 运行后草稿可能已调整，父容器未参与本次执行时把子节点提升为根节点，避免悬空父子关系。
+    if (node.parentNode && !keptIds.has(parentId)) {
+      delete node.parentNode
+      delete node.extent
+    }
+    return node
+  })
+  // 草稿中已不存在的执行节点补占位，保证历史运行的完整流程仍可查看。
+  statusById.forEach((status, id) => {
+    if (keptIds.has(id)) return
+    detailNodes.push({
+      id,
+      type: 'dify',
+      position: { x: 320 + keptIds.size * 260, y: 200 + detailNodes.length * 20 },
+      draggable: false,
+      selectable: false,
+      data: {
+        nodeId: id,
+        title: id,
+        nodeType: 'unknown',
+        branchHandles: [],
+        raw: { id, data: { type: 'unknown', title: id } },
+        runStatus: status,
+      },
+      sourcePosition: Position.Right,
+      targetPosition: Position.Left,
+    } as any)
+    keptIds.add(id)
+  })
+  const isFailed = (status: string) => status === 'FAILED' || status === 'EXCEPTION'
+  const detailEdges = base.edges
+    .filter((e) => keptIds.has(String(e.source)) && keptIds.has(String(e.target)))
+    .map((e) => {
+      const sourceStatus = statusById.get(String(e.source)) ?? ''
+      const targetStatus = statusById.get(String(e.target)) ?? ''
+      let stroke = 'var(--mc-border)'
+      let strokeWidth = 2
+      let animated = false
+      if (isFailed(sourceStatus) || isFailed(targetStatus)) {
+        stroke = '#ef4444'
+        strokeWidth = 3
+      } else if (sourceStatus === 'SUCCEEDED' && targetStatus === 'SUCCEEDED') {
+        stroke = '#22c55e'
+        strokeWidth = 3
+        animated = true
+      } else if (sourceStatus === 'SKIPPED' || targetStatus === 'SKIPPED') {
+        stroke = 'var(--mc-border-light)'
+        strokeWidth = 1.5
+      }
+      return { ...e, style: { stroke, strokeWidth }, animated }
+    })
+  nodes.value = detailNodes
+  edges.value = detailEdges
+  hasRunTrace.value = true
+  syncNodeStatusToFlow()
+}
+
+// 修改人:祝奔；时间：2026-12-16T01:46:21.352Z；修改原因/内容：进入/退出运行详情时切换画布，退出时把节点、连线、选中项与运行状态一并还原；代码来源：AI生成
+function enterDetailCanvas() {
+  if (detailCanvasBackup.value) return
+  detailCanvasBackup.value = {
+    nodes: nodes.value.map((node) => ({ ...node, data: { ...node.data } })),
+    edges: edges.value.map((edge) => ({ ...edge })),
+    selectedNodeId: selectedNodeId.value,
+    hasRunTrace: hasRunTrace.value,
+  }
+  selectedNodeId.value = null
+  renderDetailFlow(detailData.value?.executions ?? [])
+}
+
+function leaveDetailCanvas() {
+  const backup = detailCanvasBackup.value
+  if (!backup) return
+  detailCanvasBackup.value = null
+  nodes.value = backup.nodes
+  edges.value = backup.edges
+  selectedNodeId.value = backup.selectedNodeId
+  hasRunTrace.value = backup.hasRunTrace
+  syncNodeStatusToFlow()
+}
+
+watch(drawerMode, (mode, previous) => {
+  if (mode === 'detail' && previous !== 'detail') enterDetailCanvas()
+  else if (previous === 'detail' && mode !== 'detail') leaveDetailCanvas()
+})
+
 function clearRunTrace() {
   // 修改人:祝奔；时间：2026-12-14T06:10:42.000Z；修改原因/内容：清除标记时同样替换数组，避免残留运行状态；代码来源：AI生成
   nodes.value = nodes.value.map((node) => {
@@ -3280,6 +3407,8 @@ async function exportDsl() {
 }
 
 function onNodeClick(event: any) {
+  // 修改人:祝奔；时间：2026-12-16T01:46:21.352Z；修改原因/内容：运行详情渲染的是临时流程，禁止选中节点进入可编辑属性面板；代码来源：AI生成
+  if (canvasReadonly.value) return
   selectedNodeId.value = event.node.id
 }
 
@@ -3288,6 +3417,7 @@ function onPaneClick() {
 }
 
 function onNodeDragStop(event: any) {
+  if (canvasReadonly.value) return
   const node = event.node as Node<DifyNodeData>
   const target = nodes.value.find((n) => n.id === node.id)
   if (target) target.position = { ...node.position }
@@ -3295,6 +3425,7 @@ function onNodeDragStop(event: any) {
 }
 
 function onConnect(connection: Connection) {
+  if (canvasReadonly.value) return
   draftJson.value = connectNodes(draftJson.value, connection)
 }
 
@@ -3325,7 +3456,7 @@ function confirmAddChildNode(nodeType: string) {
 }
 
 function applyNodeMeta() {
-  if (!selectedNodeId.value) return
+  if (canvasReadonly.value || !selectedNodeId.value) return
   const node = nodes.value.find((n) => n.id === selectedNodeId.value)
   const data = node?.data
   if (!node || !data) return
@@ -3341,7 +3472,7 @@ function applyNodeMeta() {
 
 // 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：历史版本节点属性只读，禁止打开变量编辑弹框；代码来源：AI生成
 function openAddVariable() {
-  if (viewingRevision.value) return
+  if (canvasReadonly.value) return
   editingVariableIndex.value = null
   variableTargetNodeId.value = selectedNodeId.value
   variableForm.value = { label: '', variable: '', type: 'string', required: true }
@@ -3349,7 +3480,7 @@ function openAddVariable() {
 }
 
 function openEditVariable(index: number) {
-  if (viewingRevision.value) return
+  if (canvasReadonly.value) return
   const variable = startVariables.value[index]
   if (!variable) return
   editingVariableIndex.value = index
@@ -3378,7 +3509,7 @@ function setByPath(obj: Record<string, any>, path: string, value: any) {
 }
 
 function writeNodeData(data: Record<string, any>) {
-  if (!selectedNodeId.value) return
+  if (canvasReadonly.value || !selectedNodeId.value) return
   const node = nodes.value.find((n) => n.id === selectedNodeId.value)
   const current = node?.data
   if (!node || !current) return
@@ -3393,6 +3524,7 @@ function variablesOfNode(nodeId: string): Array<Record<string, any>> {
 }
 
 function writeStartVariables(variables: Array<Record<string, any>>, nodeId?: string | null) {
+  if (canvasReadonly.value) return
   const targetId = nodeId ?? selectedNodeId.value
   if (!targetId) return
   const node = nodes.value.find((n) => String(n.id) === String(targetId))
