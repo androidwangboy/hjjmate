@@ -91,18 +91,20 @@ public class GeneratedFileCache {
      */
     private static final int MAX_MEMORY_ENTRIES = 256;
 
+    // 修改人:祝奔；时间：2026-12-16T08:17:58.174Z；修改原因/内容：修复带 context path（如 /hjjmate）的绝对下载链接无法被完整匹配的问题，host 部分改为惰性匹配并允许路径段，避免 linkifyBareReferences 只包裹 /api 尾部导致链接错位；代码来源：AI生成
     /**
      * URL pattern for generated files served by {@code GeneratedFileController}.
      * Public so channel adapters and graph nodes share a single source of truth.
      *
-     * <p>The leading {@code scheme://host} is optional so the pattern matches
+     * <p>The leading {@code scheme://host} is optional and may include a
+     * deployment context path (e.g. {@code /hjjmate}), so the pattern matches
      * both the relative {@code /api/v1/files/generated/{id}} form and the
      * absolute form minted when {@code mateclaw.server.public-base-url} (or a
      * resolvable request host) is in play. Matching the whole absolute URL lets
      * scrubbers replace it cleanly instead of leaving a dangling host fragment.
      */
     public static final Pattern GENERATED_URL_PATTERN =
-            Pattern.compile("(?:https?://[^/\\s)\\]]+)?/api/v1/files/generated/([a-zA-Z0-9-]+)");
+            Pattern.compile("(?:https?://[^\\s)\\]]+?)?/api/v1/files/generated/([a-zA-Z0-9-]+)");
 
     /**
      * User-visible warning swapped in for a cache-miss URL. Identical
@@ -283,8 +285,9 @@ public class GeneratedFileCache {
         return Optional.of(entry);
     }
 
+    // 修改人:祝奔；时间：2026-12-16T08:19:01.357Z；修改原因/内容：补充 minioProperties 空值保护，避免未注入 Minio 配置时（如单元测试/未启用 Minio 部署）读取缓存触发空指针；代码来源：AI生成
     private Entry loadFromMinio(String id) {
-        if (!minioProperties.isEnabled() || minioClient == null){
+        if (minioProperties == null || !minioProperties.isEnabled() || minioClient == null){
             return null;
         }
         try {
@@ -397,7 +400,8 @@ public class GeneratedFileCache {
                     + "\t" + b64(entry.conversationId());
             Files.writeString(storageDir.resolve(id + META_SUFFIX), meta);
 
-            if (minioProperties.isEnabled() && minioClient != null){
+            // 修改人:祝奔；时间：2026-12-16T08:19:01.357Z；修改原因/内容：补充 minioProperties 空值保护，避免未注入 Minio 配置时持久化缓存触发空指针；代码来源：AI生成
+            if (minioProperties != null && minioProperties.isEnabled() && minioClient != null){
                 minioClient.put(minioProperties.getBucket(), id, entry.bytes(), entry.mimeType());
                 minioClient.put(minioProperties.getBucket(), id + META_SUFFIX, meta.getBytes(StandardCharsets.UTF_8), "text/plain");
             }

@@ -24,7 +24,9 @@ const GENERATED_ID_RE = new RegExp(
   `${CTX_OPT}\\/api\\/v1\\/files\\/generated\\/([a-zA-Z0-9-]+)`,
 )
 
+// 修改人:祝奔；时间：2026-12-16T08:19:01.357Z；修改原因/内容：修复 generatedFiles 元数据字段不一致（后端写入 filename，前端原仅读取 name）导致文件名映射为空、裸下载链接无法包装的问题；保留 name 以兼容历史数据；代码来源：AI生成
 export interface GeneratedFileRef {
+  filename?: string
   name?: string
   url?: string
 }
@@ -48,7 +50,8 @@ export function buildGeneratedFileNameMap(files: unknown): Map<string, string> {
   if (!Array.isArray(files)) return names
   for (const f of files as GeneratedFileRef[]) {
     const m = GENERATED_ID_RE.exec(String(f?.url || ''))
-    if (m && f?.name) names.set(m[1], String(f.name))
+    const displayName = f?.filename || f?.name
+    if (m && displayName) names.set(m[1], String(displayName))
   }
   return names
 }

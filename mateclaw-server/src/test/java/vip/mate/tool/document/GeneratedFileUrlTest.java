@@ -88,6 +88,18 @@ class GeneratedFileUrlTest {
                 "full match must include the host so scrubbers replace the whole URL");
     }
 
+    // 修改人:祝奔；时间：2026-12-16T08:19:01.357Z；修改原因/内容：补充带 context path 的绝对 URL 正则匹配用例，确保 group(0) 覆盖完整地址而不遗留 host 前缀；代码来源：AI生成
+    @Test
+    @DisplayName("shared pattern matches an absolute URL with context path as a whole")
+    void patternMatchesAbsoluteWithContextPath() {
+        Matcher m = GeneratedFileCache.GENERATED_URL_PATTERN
+                .matcher("see http://chatai3.91xxkj.com/hjjmate/api/v1/files/generated/xy-9 now");
+        assertTrue(m.find());
+        assertEquals("xy-9", m.group(1));
+        assertEquals("http://chatai3.91xxkj.com/hjjmate/api/v1/files/generated/xy-9", m.group(0),
+                "full match must include host and context path so scrubbers replace the whole URL");
+    }
+
     @Test
     @DisplayName("scrub of a fake absolute URL leaves no dangling host fragment")
     void scrubAbsoluteFakeLeavesNoHost() {

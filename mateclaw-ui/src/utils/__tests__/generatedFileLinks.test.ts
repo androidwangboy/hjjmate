@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { buildGeneratedFileNameMap, isSafeFileUrl, linkifyGeneratedFileUrls } from '../generatedFileLinks'
 
+// 修改人:祝奔；时间：2026-12-16T08:19:01.357Z；修改原因/内容：测试用例对齐后端 generatedFiles 的 filename 字段，并补充带 context path 的绝对链接场景；代码来源：AI生成
 const FILES = [
-  { name: '智能体技术培训_红色版.pptx', url: 'http://localhost:55793/api/v1/files/generated/ac38623b-7ed8-41f5-a80a-1e6761240ae0' },
-  { name: 'report.docx', url: '/api/v1/files/generated/11111111-2222-3333-4444-555555555555' },
+  { filename: '智能体技术培训_红色版.pptx', url: 'http://chatai3.91xxkj.com/hjjmate/api/v1/files/generated/ac38623b-7ed8-41f5-a80a-1e6761240ae0' },
+  { filename: 'report.docx', url: '/api/v1/files/generated/11111111-2222-3333-4444-555555555555' },
 ]
 
 describe('isSafeFileUrl', () => {
@@ -30,15 +31,27 @@ describe('buildGeneratedFileNameMap', () => {
     expect(buildGeneratedFileNameMap(null).size).toBe(0)
     expect(buildGeneratedFileNameMap([{ name: 'x' }, { url: '/api/v1/files/generated/abc' }]).size).toBe(0)
   })
+
+  it('maps ids from absolute urls carrying a context path', () => {
+    const map = buildGeneratedFileNameMap([
+      { filename: '首次护理记录单.json', url: 'http://chatai3.91xxkj.com/hjjmate/api/v1/files/generated/7919f3d4-3616-4564-b06f-8733690d8548' },
+    ])
+    expect(map.get('7919f3d4-3616-4564-b06f-8733690d8548')).toBe('首次护理记录单.json')
+  })
+
+  it('still accepts the legacy name field', () => {
+    const map = buildGeneratedFileNameMap([{ name: 'legacy.docx', url: '/api/v1/files/generated/abc' }])
+    expect(map.get('abc')).toBe('legacy.docx')
+  })
 })
 
 describe('linkifyGeneratedFileUrls', () => {
   const names = buildGeneratedFileNameMap(FILES)
 
-  it('wraps a bare absolute url into [name](url)', () => {
-    const text = '下载链接：http://localhost:55793/api/v1/files/generated/ac38623b-7ed8-41f5-a80a-1e6761240ae0（链接 10 分钟内有效）'
+  it('wraps a bare absolute url with context path glued to Chinese text', () => {
+    const text = '下载链接：http://chatai3.91xxkj.com/hjjmate/api/v1/files/generated/ac38623b-7ed8-41f5-a80a-1e6761240ae0（有效期为 7 天）'
     expect(linkifyGeneratedFileUrls(text, names)).toBe(
-      '下载链接：[智能体技术培训_红色版.pptx](http://localhost:55793/api/v1/files/generated/ac38623b-7ed8-41f5-a80a-1e6761240ae0)（链接 10 分钟内有效）',
+      '下载链接：[智能体技术培训_红色版.pptx](http://chatai3.91xxkj.com/hjjmate/api/v1/files/generated/ac38623b-7ed8-41f5-a80a-1e6761240ae0)（有效期为 7 天）',
     )
   })
 

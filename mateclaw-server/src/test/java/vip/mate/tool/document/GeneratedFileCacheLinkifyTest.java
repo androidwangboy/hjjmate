@@ -47,6 +47,26 @@ class GeneratedFileCacheLinkifyTest {
         assertEquals("下载：[report.docx](" + url + ")", out);
     }
 
+    // 修改人:祝奔；时间：2026-12-16T08:19:01.357Z；修改原因/内容：补充带 context path 的绝对链接与尾部中文场景回归用例，防止 linkifyBareReferences 只包裹 /api 尾部或把中文并入链接目标；代码来源：AI生成
+    @Test
+    @DisplayName("bare absolute URL with context path is wrapped whole, even when Chinese text follows")
+    void bareAbsoluteUrlWithContextPathWrapped() {
+        String id = putFile("首次护理记录单.json");
+        String url = "http://chatai3.91xxkj.com/hjjmate/api/v1/files/generated/" + id;
+        String out = cache.linkifyBareReferences("下载：" + url + "（有效期为 7 天）");
+        assertEquals("下载：[首次护理记录单.json](" + url + ")（有效期为 7 天）", out);
+        assertFalse(out.contains("hjjmate["), "host/context path must stay inside the link destination");
+    }
+
+    @Test
+    @DisplayName("absolute URL with context path already inside a markdown link is left untouched")
+    void absoluteMarkdownLinkWithContextPathLeftUntouched() {
+        String id = putFile("报告.docx");
+        String url = "http://chatai3.91xxkj.com/hjjmate/api/v1/files/generated/" + id;
+        String text = "报告：[自定义标题](" + url + ")";
+        assertEquals(text, cache.linkifyBareReferences(text));
+    }
+
     @Test
     @DisplayName("URL already used as a markdown link destination is left untouched")
     void markdownLinkLeftUntouched() {

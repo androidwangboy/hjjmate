@@ -119,6 +119,27 @@ class AgentStreamAccumulatorKindTest {
         assertFalse(segment.has("toolResult"), "timeline must not manufacture a result");
     }
 
+    // 修改人:祝奔；时间：2026-12-16T08:19:01.357Z；修改原因/内容：补充带 context path 的绝对 markdown 链接提取用例，确保 send_file 产物能进入 generatedFiles 元数据供前端渲染；代码来源：AI生成
+    @Test
+    @DisplayName("generatedFiles captures absolute download link carrying the context path")
+    void generatedFilesWithContextPathAbsoluteLink() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        AgentStreamAccumulator acc = new AgentStreamAccumulator(mapper, NOOP_SINK);
+        String id = "7919f3d4-3616-4564-b06f-8733690d8548";
+        String url = "http://chatai3.91xxkj.com/hjjmate/api/v1/files/generated/" + id;
+        String result = "首次护理记录单.json 已发送：[首次护理记录单.json](" + url + ")（链接 7 天内有效）。";
+
+        acc.accept(StreamDelta.event("tool_call_started",
+                Map.of("toolCallId", "t1", "toolName", "send_file", "arguments", "{}")), "conv-file");
+        acc.accept(StreamDelta.event("tool_call_completed",
+                Map.of("toolCallId", "t1", "toolName", "send_file", "result", result, "success", true)), "conv-file");
+
+        JsonNode files = mapper.readTree(acc.toMetadataJson()).path("generatedFiles");
+        assertEquals(1, files.size());
+        assertEquals("首次护理记录单.json", files.get(0).path("filename").asText());
+        assertEquals(url, files.get(0).path("url").asText());
+    }
+
     @Test
     @DisplayName("Plan step result stays in plan metadata while final summary exclusively owns message content")
     void planStepResultDoesNotDuplicateFinalSummary() throws Exception {

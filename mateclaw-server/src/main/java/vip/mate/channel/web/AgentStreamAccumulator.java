@@ -49,10 +49,12 @@ public final class AgentStreamAccumulator {
         void updatePhase(String conversationId, String phase);
     }
 
+    // 修改人:祝奔；时间：2026-12-16T08:17:58.174Z；修改原因/内容：修复带 context path（如 /hjjmate）的绝对 markdown 链接无法提取进 generatedFiles 元数据的问题，host 部分改为惰性匹配并允许路径段，使前端能正常渲染下载链接；代码来源：AI生成
     /** Markdown link pointing at a generated-file download URL. Used to
-     *  surface generated artifacts in the run-overview rail. */
+     *  surface generated artifacts in the run-overview rail. The host portion
+     *  may include a deployment context path such as {@code /hjjmate}. */
     private static final Pattern GENERATED_FILE_LINK_PATTERN =
-            Pattern.compile("\\[([^\\]]+)\\]\\(((?:https?://[^/\\s)\\]]+)?/api/v1/files/generated/[A-Za-z0-9-]+)\\)");
+            Pattern.compile("\\[([^\\]]+)\\]\\(((?:https?://[^\\s)\\]]+?)?/api/v1/files/generated/[A-Za-z0-9-]+)\\)");
 
     private final ObjectMapper objectMapper;
     private final Sink sink;
