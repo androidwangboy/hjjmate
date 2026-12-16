@@ -5134,6 +5134,12 @@ export default {
     approvalLoadFailed: '审批列表加载失败',
     approvalDecideFailed: '审批操作失败',
     approvalRequired: '有新的审批待办',
+    // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批决策改异步 SSE 后的即时反馈与续跑进度文案；代码来源：AI生成
+    approvalSubmitted: '决策已提交，后续节点正在后台执行',
+    approvalResumeTitle: '续跑进度',
+    approvalResumeEmpty: '等待后续节点执行…',
+    approvalResumeDone: '后续节点已执行完成',
+    approvalResumeFailed: '后续执行失败',
     waitingApprovalBadge: '待审批',
     waitingApprovalHint: '工作流已暂停，等待人工审批后继续',
     // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史抽屉文案；代码来源：AI生成

@@ -5044,6 +5044,12 @@ export default {
     approvalLoadFailed: 'Failed to load approvals',
     approvalDecideFailed: 'Approval action failed',
     approvalRequired: 'A new approval is waiting',
+    // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批决策改异步 SSE 后的即时反馈与续跑进度文案；代码来源：AI生成
+    approvalSubmitted: 'Decision submitted, continuing in the background',
+    approvalResumeTitle: 'Resume progress',
+    approvalResumeEmpty: 'Waiting for downstream nodes…',
+    approvalResumeDone: 'Downstream execution completed',
+    approvalResumeFailed: 'Downstream execution failed',
     waitingApprovalBadge: 'Awaiting approval',
     waitingApprovalHint: 'Workflow paused, waiting for human approval to continue',
     // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史抽屉文案；代码来源：AI生成

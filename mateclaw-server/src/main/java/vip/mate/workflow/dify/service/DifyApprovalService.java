@@ -61,6 +61,16 @@ public class DifyApprovalService {
         return new TransactionTemplate(transactionManager);
     }
 
+    // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批决策结算上下文，供请求线程快速落库后交给后台线程续跑并推送 SSE；代码来源：AI生成
+    /**
+     * 审批决策的快速结算结果。请求线程只做校验与 CAS 落库，耗时的断点续跑由调用方
+     * 在后台线程通过 {@link #resume(DifyDecisionContext, DifyNodeEventSink)} 执行。
+     */
+    public record DifyDecisionContext(long workspaceId, long runId, long workflowId, long pauseId,
+                                      String username, String comment, String decision,
+                                      DifyWorkflowRunEntity run, DifyPauseStateEntity pause, boolean settled) {
+    }
+
     /** 待当前用户审批的分页列表；status 为空表示仅 PENDING，否则按指定状态过滤。默认倒序。 */
     public IPage<DifyApprovalSummary> listInbox(long workspaceId, String username, String status,
                                                  LocalDate startDate, LocalDate endDate, int page, int size) {
@@ -137,9 +147,10 @@ public class DifyApprovalService {
         }
     }
 
-    /** 结算审批：CAS 保证同一暂停只处理一次；仅 APPROVE 时续跑，REJECT 时把运行标记为 FAILED。 */
-    public DifyRunExecutionResponse decide(long workspaceId, String username,
-                                           long pauseId, DifyApprovalRequest request) {
+    // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：decide 只做快速结算并返回上下文，续跑拆到 resume；保持原 /decide 同步语义由控制器组合两阶段；代码来源：AI生成
+    /** 快速结算审批：校验 + CAS 落库 + 清空 pauseRef，不执行耗时的图续跑。 */
+    public DifyDecisionContext decide(long workspaceId, String username,
+                                      long pauseId, DifyApprovalRequest request) {
         if (request == null || request.decision() == null) {
             throw new IllegalArgumentException("审批决策不能为空");
         }
@@ -166,8 +177,13 @@ public class DifyApprovalService {
                 .set(DifyPauseStateEntity::getComment, request.comment())
                 .set(DifyPauseStateEntity::getResumedAt, LocalDateTime.now()));
         if (affected == 0) {
+            // 同一暂停已被处理：返回结算态上下文，resume 直接读当前运行结果，不重复续跑。
             DifyPauseStateEntity settled = pauseMapper.selectById(pauseId);
-            return workflowService.getRun(workspaceId, settled == null ? pause.getRunId() : settled.getRunId());
+            long runId = settled == null ? pause.getRunId() : settled.getRunId();
+            DifyWorkflowRunEntity settledRun = runMapper.selectById(runId);
+            return new DifyDecisionContext(workspaceId, runId,
+                    settledRun == null ? 0L : settledRun.getWorkflowId(), pauseId,
+                    username, request.comment(), decision, settledRun, settled, true);
         }
 
         DifyWorkflowRunEntity run = runMapper.selectById(pause.getRunId());
@@ -178,9 +194,36 @@ public class DifyApprovalService {
                 .eq(DifyWorkflowRunEntity::getId, run.getId())
                 .set(DifyWorkflowRunEntity::getPauseRef, null));
 
-        // 修改人:祝奔；时间：2026-12-15T06:12:40.538Z；修改原因/内容：驳回也走引擎断点续跑，让 HumanNode 按 reject handle 执行后续分支并记录节点轨迹；代码来源：AI生成
-        resumeFromPause(workspaceId, run, pause, username, request.comment(), decision);
-        return workflowService.getRun(workspaceId, run.getId());
+        return new DifyDecisionContext(workspaceId, run.getId(),
+                run.getWorkflowId() == null ? 0L : run.getWorkflowId(), pauseId,
+                username, request.comment(), decision, run, pause, false);
+    }
+
+    // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：新增后台续跑入口，接受事件 sink 推送节点进度，异常时落运行失败态并抛给调用方发 SSE error；代码来源：AI生成
+    /** 从审批断点续跑剩余图并落终态；sink 用于把节点执行进度广播给审批端。 */
+    public DifyRunExecutionResponse resume(DifyDecisionContext ctx, DifyNodeEventSink sink) {
+        if (ctx.settled() || ctx.run() == null) {
+            return workflowService.getRun(ctx.workspaceId(), ctx.runId());
+        }
+        try {
+            // 修改人:祝奔；时间：2026-12-15T06:12:40.538Z；修改原因/内容：驳回也走引擎断点续跑，让 HumanNode 按 reject handle 执行后续分支并记录节点轨迹；代码来源：AI生成
+            resumeFromPause(ctx.workspaceId(), ctx.run(), ctx.pause(), ctx.username(),
+                    ctx.comment(), ctx.decision(), sink);
+        } catch (RuntimeException e) {
+            // 续跑失败时把运行落为失败终态，避免停留在 WAITING_APPROVAL 再无后续。
+            transactionTemplate().executeWithoutResult(status -> {
+                DifyWorkflowRunEntity failed = runMapper.selectById(ctx.runId());
+                if (failed != null) {
+                    failed.setState(DifyRunStates.FAILED);
+                    failed.setErrorMessage(e.getMessage());
+                    failed.setPauseRef(null);
+                    failed.setCompletedAt(LocalDateTime.now());
+                    runMapper.updateById(failed);
+                }
+            });
+            throw e;
+        }
+        return workflowService.getRun(ctx.workspaceId(), ctx.runId());
     }
 
     // 修改人:祝奔；时间：2026-12-15T04:20:00.000Z；修改原因/内容：审批决策归一化，兼容前端短写法与内部规范值；代码来源：AI生成
@@ -220,8 +263,9 @@ public class DifyApprovalService {
      * 通过时注入 APPROVED → HumanNode 选 approve handle；驳回时注入 REJECTED → 选 reject handle，
      * 后续分支节点照常执行并落节点轨迹；运行终态随续跑图结果而定。
      */
+    // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：续跑接受事件 sink 以广播节点进度，替代固定 NOOP；代码来源：AI生成
     private void resumeFromPause(long workspaceId, DifyWorkflowRunEntity run, DifyPauseStateEntity pause,
-                                 String username, String comment, String decision) {
+                                 String username, String comment, String decision, DifyNodeEventSink sink) {
         DifyRunContext context = payloadStore.readJson(run.getInputRef(), DifyRunContext.class);
         if (context == null || pause.getEngineStateRef() == null) {
             throw new IllegalStateException("审批断点快照缺失，无法续跑，请重新运行该工作流");
@@ -267,7 +311,7 @@ public class DifyApprovalService {
 
         DifyGraphEngine engine = new DifyGraphEngine(graph, registry, pool, objectMapper, config,
                 run.getId(), run.getConversationId(), workspaceId,
-                DifyNodeEventSink.NOOP, username, null, snapshot);
+                sink == null ? DifyNodeEventSink.NOOP : sink, username, null, snapshot);
         DifyRunResult result = engine.run();
 
         // 断点恢复只落本轮新产生的节点记录，历史记录已持久化。

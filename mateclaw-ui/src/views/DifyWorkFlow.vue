@@ -814,6 +814,21 @@
               <div v-if="approvalDetail.status !== 'PENDING'" class="approval-hint">
                 {{ approvalStatusText(approvalDetail) }} · {{ approvalDetail.decidedBy || '' }}
               </div>
+              <!-- 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批提交后实时展示续跑节点进度与专家输出，避免用户只看到灰色按钮；代码来源：AI生成 -->
+              <div v-if="approvalStreaming || approvalProgress.length" class="approval-resume">
+                <div class="approval-resume-head">
+                  <span>{{ t('difyWorkflow.approvalResumeTitle') }}</span>
+                  <span v-if="!approvalStreaming" class="approval-resume-flag">{{ t('difyWorkflow.approvalResumeDone') }}</span>
+                </div>
+                <div v-if="!approvalProgress.length" class="diag-empty">{{ t('difyWorkflow.approvalResumeEmpty') }}</div>
+                <div v-for="node in approvalProgress" :key="node.nodeId" class="approval-resume-row">
+                  <span class="approval-resume-dot" :class="detailStatusClass(node.status)">{{ detailStatusText(node.status) }}</span>
+                  <span class="approval-resume-name">{{ node.title || node.nodeId }}</span>
+                  <span class="approval-resume-type">{{ node.nodeType }}</span>
+                  <span class="approval-resume-time">{{ formatDuration(node.elapsedMs) }}</span>
+                </div>
+                <pre v-if="approvalResumeText" class="approval-resume-text">{{ approvalResumeText }}</pre>
+              </div>
               <label class="field">
                 <span>{{ t('difyWorkflow.approvalComment') }}</span>
                 <textarea v-model="approvalComment" rows="3" :disabled="approvalBusy || approvalDetail.status !== 'PENDING'" />
@@ -1197,6 +1212,8 @@ import type { UseStreamReturn } from '@/composables/chat/useStream'
 import {
   agentApi,
   createDifyDebugStream,
+  // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批决策走 SSE 流，引入工厂函数；代码来源：AI生成
+  createDifyApprovalDecideStream,
   difyWorkflowApi,
   mcpApi,
   modelApi,
@@ -1388,6 +1405,20 @@ const approvalDateRange = ref<[string, string]>(defaultApprovalDateRange())
 const approvalSelectedId = ref<string | null>(null)
 const approvalDetail = ref<DifyApprovalDetail | null>(null)
 const approvalComment = ref('')
+// 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批决策 SSE 进度状态：节点执行进度、专家正文增量与流转中标记；代码来源：AI生成
+interface ApprovalProgressNode {
+  nodeId: string
+  nodeType: string
+  title: string
+  status: string
+  elapsedMs?: number | null
+  errorMessage?: string | null
+}
+const approvalProgress = ref<ApprovalProgressNode[]>([])
+const approvalResumeText = ref('')
+const approvalStreaming = ref(false)
+let approvalStream: UseStreamReturn | null = null
+let approvalUnsubscribers: Array<() => void> = []
 // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：待审产物渲染状态：markdown/JSON 分流、原文预览切换；代码来源：AI生成
 const { renderMarkdown } = useMarkdownRenderer()
 const approvalShowRaw = ref(false)
@@ -2587,6 +2618,11 @@ function openApprovals() {
   approvalSelectedId.value = null
   approvalDetail.value = null
   approvalComment.value = ''
+  // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：重新打开审批弹框时清理上一轮 SSE 流与续跑进度；代码来源：AI生成
+  disconnectApprovalStream()
+  approvalProgress.value = []
+  approvalResumeText.value = ''
+  approvalStreaming.value = false
   approvalOpen.value = true
   void loadApprovals()
 }
@@ -2619,6 +2655,11 @@ async function openApprovalDetail(row: DifyApprovalSummary) {
   approvalComment.value = ''
   // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：切换待办时默认展示渲染预览；代码来源：AI生成
   approvalShowRaw.value = false
+  // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：切换待办时断开上一条流的续跑进度；代码来源：AI生成
+  disconnectApprovalStream()
+  approvalProgress.value = []
+  approvalResumeText.value = ''
+  approvalStreaming.value = false
   try {
     const res = await difyWorkflowApi.getApproval(row.pauseId)
     approvalDetail.value = res.data ?? null
@@ -2628,26 +2669,126 @@ async function openApprovalDetail(row: DifyApprovalSummary) {
   }
 }
 
+// 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批决策 SSE 连接清理与详情刷新辅助；代码来源：AI生成
+function disconnectApprovalStream() {
+  approvalUnsubscribers.forEach((off) => off())
+  approvalUnsubscribers = []
+  if (approvalStream) {
+    approvalStream.disconnect()
+    approvalStream = null
+  }
+}
+
+async function refreshApprovalDetail(pauseId: string) {
+  try {
+    const res = await difyWorkflowApi.getApproval(pauseId)
+    if (approvalDetail.value?.pauseId === pauseId) approvalDetail.value = res.data ?? null
+  } catch {
+    // 详情刷新失败不回滚已提交的决策，下次打开待办列表会重新加载
+  }
+}
+
+// 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批决策改为 SSE：结算落库后立刻解除按钮禁用，后续专家节点进度通过同一 runId 流实时展示；代码来源：AI生成
 async function submitApproval(decision: 'APPROVE' | 'REJECT') {
   const detail = approvalDetail.value
   if (!detail || approvalBusy.value) return
+  const pauseId = detail.pauseId
+  const comment = approvalComment.value
   approvalBusy.value = true
-  try {
-    await difyWorkflowApi.decideApproval(detail.pauseId, {
-      decision,
-      comment: approvalComment.value,
-    })
-    notify(decision === 'APPROVE' ? t('difyWorkflow.approvalApprovedToast') : t('difyWorkflow.approvalRejectedToast'))
-    await loadApprovals()
-    const refreshed = await difyWorkflowApi.getApproval(detail.pauseId)
-    approvalDetail.value = refreshed.data ?? null
-    approvalComment.value = ''
-  } catch {
-    notify(t('difyWorkflow.approvalDecideFailed'))
-  } finally {
+  approvalProgress.value = []
+  approvalResumeText.value = ''
+  approvalStreaming.value = true
+  disconnectApprovalStream()
+  // 立即反馈，不再让按钮长时间停留在灰色的等待态
+  notify(t('difyWorkflow.approvalSubmitted'))
+
+  const stream = createDifyApprovalDecideStream(pauseId)
+  approvalStream = stream
+  const on = (event: Parameters<typeof stream.on>[0], handler: (data: any) => void) => {
+    approvalUnsubscribers.push(stream.on(event, handler))
+  }
+
+  // 结算已在请求线程完成：收到 stream_started 即恢复按钮并切走审批操作区
+  on('stream_started', (data) => {
     approvalBusy.value = false
+    const settled = String(data?.decision ?? '').toUpperCase() === 'REJECTED' ? 'REJECTED' : 'APPROVED'
+    if (approvalDetail.value?.pauseId === pauseId) {
+      approvalDetail.value = { ...approvalDetail.value, status: settled, decision: settled }
+    }
+    void loadApprovals()
+  })
+  on('node_start', (data) => {
+    const nodeId = String(data?.nodeId ?? '')
+    if (!nodeId) return
+    const existing = approvalProgress.value.find((n) => n.nodeId === nodeId)
+    if (existing) {
+      existing.status = 'RUNNING'
+      return
+    }
+    approvalProgress.value.push({
+      nodeId,
+      nodeType: String(data?.nodeType ?? ''),
+      title: String(data?.title ?? data?.nodeType ?? nodeId),
+      status: 'RUNNING',
+    })
+  })
+  on('node_complete', (data) => {
+    const nodeId = String(data?.nodeId ?? '')
+    if (!nodeId) return
+    const patch = {
+      status: String(data?.status ?? ''),
+      elapsedMs: data?.elapsedMs ?? null,
+      errorMessage: data?.errorMessage ?? null,
+    }
+    const existing = approvalProgress.value.find((n) => n.nodeId === nodeId)
+    if (existing) Object.assign(existing, patch)
+    else approvalProgress.value.push({
+      nodeId,
+      nodeType: String(data?.nodeType ?? ''),
+      title: String(data?.nodeType ?? nodeId),
+      ...patch,
+    })
+  })
+  on('content_delta', (data) => {
+    const delta = typeof data?.delta === 'string' ? data.delta : ''
+    if (delta) approvalResumeText.value += delta
+  })
+  on('thinking_delta', (data) => {
+    const delta = typeof data?.delta === 'string' ? data.delta : ''
+    if (delta) approvalResumeText.value += delta
+  })
+  on('done', (data) => {
+    approvalStreaming.value = false
+    approvalBusy.value = false
+    notify(String(data?.state ?? '').toUpperCase() === 'FAILED'
+      ? t('difyWorkflow.approvalResumeFailed')
+      : t(decision === 'APPROVE' ? 'difyWorkflow.approvalApprovedToast' : 'difyWorkflow.approvalRejectedToast'))
+    void refreshApprovalDetail(pauseId)
+  })
+  on('error', (data) => {
+    approvalStreaming.value = false
+    approvalBusy.value = false
+    notify(`${t('difyWorkflow.approvalResumeFailed')}: ${data?.message ?? ''}`)
+    void refreshApprovalDetail(pauseId)
+  })
+
+  try {
+    // connect 会等流关闭才 resolve，这里不阻塞界面，状态由事件处理器驱动
+    void stream.connect({ decision, comment }).catch(() => {
+      approvalBusy.value = false
+      approvalStreaming.value = false
+      notify(t('difyWorkflow.approvalDecideFailed'))
+    })
+  } catch {
+    approvalBusy.value = false
+    approvalStreaming.value = false
+    notify(t('difyWorkflow.approvalDecideFailed'))
   }
 }
+
+watch(approvalOpen, (open) => {
+  if (!open) disconnectApprovalStream()
+})
 
 function openVersionHistory() {
   if (!selected.value || busy.value) return
@@ -4323,5 +4464,15 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .approval-material--rendered { padding: 10px 12px; font-size: 13px; line-height: 1.6; }
 .approval-material--rendered :deep(pre) { max-height: 32vh; }
 .approval-hint { margin-top: 6px; font-size: 11px; color: var(--mc-text-secondary); }
+/* 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批续跑进度区样式：节点状态、耗时与专家流式输出；代码来源：AI生成 */
+.approval-resume { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--mc-border-light); border-radius: 8px; background: var(--mc-bg-muted); }
+.approval-resume-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--mc-text-secondary); }
+.approval-resume-flag { font-size: 10px; font-weight: 500; color: #22c55e; }
+.approval-resume-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px solid var(--mc-border-light); font-size: 11px; color: var(--mc-text-primary); }
+.approval-resume-dot { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 800; }
+.approval-resume-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.approval-resume-type { flex: none; font-size: 10px; color: var(--mc-text-tertiary); }
+.approval-resume-time { flex: none; font-size: 10px; color: var(--mc-text-secondary); font-variant-numeric: tabular-nums; }
+.approval-resume-text { margin: 8px 0 0; padding: 8px; max-height: 20vh; overflow: auto; border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: monospace; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 16px; border-radius: 6px; z-index: 3000; }
 </style>

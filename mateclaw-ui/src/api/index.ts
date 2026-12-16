@@ -1978,6 +1978,19 @@ export function createDifyDebugStream(workflowId: number): UseStreamReturn {
   })
 }
 
+// 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：新增审批决策 SSE 连接，结算即时返回后续跑进度走同一 runId 流；代码来源：AI生成
+export function createDifyApprovalDecideStream(pauseId: string): UseStreamReturn {
+  const headers: Record<string, string> = {}
+  const workspaceId = localStorage.getItem('mc-workspace-id')
+  if (workspaceId) {
+    headers['X-Workspace-Id'] = workspaceId
+  }
+  return useStream({
+    url: withCtx(`/api/v1/dify/workflows/approvals/${pauseId}/decide/stream`),
+    headers,
+  })
+}
+
 export interface GeneratedDraft {
   name: string
   description: string

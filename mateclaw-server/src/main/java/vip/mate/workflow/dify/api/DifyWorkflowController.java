@@ -33,6 +33,9 @@ import vip.mate.workflow.dify.api.dto.DifyApprovalDetail;
 import vip.mate.workflow.dify.api.dto.DifyApprovalRequest;
 import vip.mate.workflow.dify.api.dto.DifyApprovalSummary;
 import vip.mate.workflow.dify.service.DifyApprovalService;
+// 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：审批决策 SSE 流需要结算上下文与节点事件 sink；代码来源：AI生成
+import vip.mate.workflow.dify.service.DifyApprovalService.DifyDecisionContext;
+import vip.mate.workflow.dify.stream.DifyNodeEventSink;
 import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
 import vip.mate.workflow.dify.api.dto.DifyPublishRequest;
 import vip.mate.workflow.dify.api.dto.DifyPublishResult;
@@ -366,7 +369,54 @@ public class DifyWorkflowController {
                                                       @PathVariable long pauseId,
                                                       @RequestBody DifyApprovalRequest request) {
         String username = auth == null ? null : auth.getName();
-        return R.ok(approvalService.decide(workspaceId, username, pauseId, request));
+        // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：原同步端点改为“快速结算 + 同步续跑”组合，保持既有调用方语义不变；代码来源：AI生成
+        DifyDecisionContext decision = approvalService.decide(workspaceId, username, pauseId, request);
+        return R.ok(approvalService.resume(decision, DifyNodeEventSink.NOOP));
+    }
+
+    // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：新增审批决策 SSE 端点，结算即时返回，续跑派发虚拟线程并通过 runId 流推送节点进度与终态，解决专家节点慢导致按钮长时间变灰；代码来源：AI生成
+    @Operation(summary = "Approve or reject a Dify approval with SSE streaming of resumed run")
+    @PostMapping(value = "/approvals/{pauseId}/decide/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @RequireWorkspaceRole("viewer")
+    public SseEmitter decideApprovalStream(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                           Authentication auth,
+                                           @PathVariable long pauseId,
+                                           @RequestBody DifyApprovalRequest request) {
+        String username = auth == null ? null : auth.getName();
+        // 请求线程只做快速结算，毫秒级返回 emitter，不等待下游专家/LLM 节点。
+        DifyDecisionContext decision = approvalService.decide(workspaceId, username, pauseId, request);
+        long runId = decision.runId();
+        SseEmitter emitter = streamRegistry.register(runId, decision.workflowId(), "approval");
+        Map<String, Object> started = new LinkedHashMap<>();
+        started.put("runId", runId);
+        started.put("pauseId", pauseId);
+        started.put("workflowId", decision.workflowId());
+        started.put("decision", decision.decision());
+        started.put("alreadySettled", decision.settled());
+        streamRegistry.broadcast(runId, DifyStreamEventNames.STREAM_STARTED, started);
+
+        sseExecutor.execute(() -> {
+            try {
+                DifyRunExecutionResponse result = approvalService.resume(decision, streamRegistry.sink(runId));
+                Map<String, Object> done = new LinkedHashMap<>();
+                done.put("runId", runId);
+                done.put("state", result.state());
+                done.put("outputJson", result.outputJson());
+                done.put("nodeExecutions", result.nodeExecutions());
+                done.put("elapsedMs", result.elapsedMs());
+                done.put("failedNodeId", result.failedNodeId());
+                done.put("errorMessage", result.errorMessage());
+                streamRegistry.broadcast(runId, DifyStreamEventNames.DONE, done);
+            } catch (Exception e) {
+                Map<String, Object> error = new LinkedHashMap<>();
+                error.put("runId", runId);
+                error.put("message", e.getMessage());
+                streamRegistry.broadcast(runId, DifyStreamEventNames.ERROR, error);
+            } finally {
+                streamRegistry.complete(runId);
+            }
+        });
+        return emitter;
     }
 
     @Operation(summary = "Get a Dify workflow run")
