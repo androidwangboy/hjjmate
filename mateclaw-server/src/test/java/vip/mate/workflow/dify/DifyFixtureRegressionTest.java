@@ -14,6 +14,8 @@ import vip.mate.workflow.dify.parser.DifyDslParser;
 import vip.mate.workflow.dify.runtime.*;
 import vip.mate.workflow.dify.runtime.nodes.DifyNodeRegistries;
 import vip.mate.workflow.dify.service.DifyModelMappingPort;
+// 修改人:祝奔；时间：2026-12-16T02:22:33.423Z；修改原因/内容：导入器新增 MCP 目录端口依赖，测试补空实现；代码来源：AI生成
+import vip.mate.workflow.dify.service.DifyMcpCatalogPort;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,7 +37,8 @@ class DifyFixtureRegressionTest {
         objectMapper = new ObjectMapper();
         DifyModelMappingPort mapping = (workspaceId, provider, model) ->
                 Optional.of(new DifyModelMappingPort.ResolvedModel(provider, 1L));
-        importer = new DifyDslImporter(new DifyDslParser(objectMapper), mapping, objectMapper);
+        DifyMcpCatalogPort mcpPort = (providerName, providerId, toolName) -> Optional.empty();
+        importer = new DifyDslImporter(new DifyDslParser(objectMapper), mapping, mcpPort, objectMapper);
     }
 
     @Test

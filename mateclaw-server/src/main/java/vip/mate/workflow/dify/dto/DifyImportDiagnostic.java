@@ -27,6 +27,8 @@ public record DifyImportDiagnostic(
     public static final String UNSUPPORTED_NODE = "DIFY_UNSUPPORTED_NODE";
     public static final String UNSUPPORTED_DSL_VERSION = "DIFY_UNSUPPORTED_DSL_VERSION";
     public static final String MODEL_MAPPING_MISSING = "DIFY_MODEL_MAPPING_MISSING";
+    // 修改人:祝奔；时间：2026-12-16T02:22:33.423Z；修改原因/内容：新增 MCP tool 转译诊断码，提示连接未匹配需手动补选；代码来源：AI生成
+    public static final String MCP_TOOL_MAPPING_MISSING = "DIFY_MCP_TOOL_MAPPING_MISSING";
     public static final String UNKNOWN_VARIABLE = "DIFY_UNKNOWN_VARIABLE";
     public static final String INVALID_SCHEMA = "DIFY_INVALID_SCHEMA";
 

@@ -15,6 +15,8 @@ import vip.mate.workflow.dify.dto.DifyImportResult;
 import vip.mate.workflow.dify.parser.DifyDslExporter;
 import vip.mate.workflow.dify.parser.DifyDslImporter;
 import vip.mate.workflow.dify.parser.DifyDslParser;
+// 修改人:祝奔；时间：2026-12-16T02:22:33.423Z；修改原因/内容：导入器新增 MCP 目录端口依赖，补充 MCP tool 转译测试；代码来源：AI生成
+import vip.mate.workflow.dify.service.DifyMcpCatalogPort;
 import vip.mate.workflow.dify.service.DifyModelMappingPort;
 
 import java.nio.file.Files;
@@ -37,6 +39,7 @@ class DifyDslImporterTest {
     private DifyDslImporter importer;
     private DifyDslExporter exporter;
     private boolean mappingAvailable;
+    private boolean mcpAvailable;
 
     @BeforeEach
     void setUp() {
@@ -44,9 +47,14 @@ class DifyDslImporterTest {
         DifyModelMappingPort port = (workspaceId, provider, model) -> mappingAvailable
                 ? Optional.of(new DifyModelMappingPort.ResolvedModel(provider, 1L))
                 : Optional.empty();
-        importer = new DifyDslImporter(new DifyDslParser(objectMapper), port, objectMapper);
+        // 修改人:祝奔；时间：2026-12-16T02:22:33.423Z；修改原因/内容：注入可控 MCP 目录端口，覆盖命中与未命中两种场景；代码来源：AI生成
+        DifyMcpCatalogPort mcpPort = (providerName, providerId, toolName) -> mcpAvailable
+                ? Optional.of(new DifyMcpCatalogPort.ResolvedServer(100L, "文书开发环境"))
+                : Optional.empty();
+        importer = new DifyDslImporter(new DifyDslParser(objectMapper), port, mcpPort, objectMapper);
         exporter = new DifyDslExporter(objectMapper);
         mappingAvailable = true;
+        mcpAvailable = true;
     }
 
     @Test
@@ -64,6 +72,109 @@ class DifyDslImporterTest {
             }
         }
         assertEquals(27, count);
+    }
+
+    // 修改人:祝奔；时间：2026-12-16T02:22:33.423Z；修改原因/内容：MCP tool 转译测试夹具：变量引用、常量、schema 与边类型；代码来源：AI生成
+    private static final String MCP_TOOL_YAML = """
+            app:
+              name: mcp-import-demo
+              mode: workflow
+            kind: app
+            version: 0.6.0
+            workflow:
+              environment_variables: []
+              conversation_variables: []
+              graph:
+                nodes:
+                - id: start-1
+                  type: custom
+                  position: {x: 0, y: 0}
+                  data:
+                    type: start
+                    title: Start
+                    variables: []
+                - id: tool-1
+                  type: custom
+                  position: {x: 240, y: 0}
+                  data:
+                    type: tool
+                    title: getPatientSign
+                    provider_type: mcp
+                    provider_name: 文书开发环境
+                    provider_id: mcp-dev
+                    tool_name: getPatientSign
+                    tool_description: 获取患者体温单
+                    paramSchemas:
+                    - name: hospitalNumber
+                      type: string
+                      required: true
+                      llm_description: 住院号
+                    - name: age
+                      type: number
+                      required: false
+                      llm_description: 年龄
+                    tool_parameters:
+                      hospitalNumber:
+                        type: mixed
+                        value: '{{#start-1.patientId#}}'
+                      age:
+                        type: mixed
+                        value: '30'
+                - id: end-1
+                  type: custom
+                  position: {x: 480, y: 0}
+                  data:
+                    type: end
+                    title: End
+                    outputs: []
+                edges:
+                - id: e1
+                  source: start-1
+                  target: tool-1
+                  sourceHandle: source
+                  targetHandle: target
+                  data: {sourceType: start, targetType: tool}
+                - id: e2
+                  source: tool-1
+                  target: end-1
+                  sourceHandle: source
+                  targetHandle: target
+                  data: {sourceType: tool, targetType: end}
+            """;
+
+    // 修改人:祝奔；时间：2026-12-16T02:22:33.423Z；修改原因/内容：验证 MCP tool 转译为 mcp 节点、连接匹配、参数引用与边类型同步；代码来源：AI生成
+    @Test
+    void mcpToolNodeTranslatedToMcpNode() throws Exception {
+        DifyImportResult result = importer.importDsl(MCP_TOOL_YAML, 1L);
+        assertTrue(result.errors().isEmpty(), "errors=" + result.errors());
+        JsonNode graph = objectMapper.readTree(result.graphJson()).path("workflow").path("graph");
+        JsonNode mcp = graph.path("nodes").get(1).path("data");
+        assertEquals("mcp", mcp.path("type").asText());
+        assertEquals("100", mcp.path("server_id").asText());
+        assertEquals("文书开发环境", mcp.path("server_name").asText());
+        assertEquals("getPatientSign", mcp.path("tool_name").asText());
+        assertEquals("variable", mcp.path("tool_parameters").path("hospitalNumber").path("value_type").asText());
+        assertEquals("start-1", mcp.path("tool_parameters").path("hospitalNumber").path("value_selector").get(0).asText());
+        assertEquals("patientId", mcp.path("tool_parameters").path("hospitalNumber").path("value_selector").get(1).asText());
+        assertEquals("constant", mcp.path("tool_parameters").path("age").path("value_type").asText());
+        assertEquals(30, mcp.path("tool_parameters").path("age").path("value").asInt());
+        assertEquals("住院号", mcp.path("tool_schema_snapshot").path("inputSchema")
+                .path("properties").path("hospitalNumber").path("description").asText());
+        assertEquals("mcp", graph.path("edges").get(0).path("data").path("targetType").asText());
+        assertEquals("mcp", graph.path("edges").get(1).path("data").path("sourceType").asText());
+    }
+
+    // 修改人:祝奔；时间：2026-12-16T02:22:33.423Z；修改原因/内容：验证连接未匹配时给出专用 WARNING、保留 mcp 节点且连接留空；代码来源：AI生成
+    @Test
+    void mcpToolWithoutMatchingServerWarnsAndKeepsNode() throws Exception {
+        mcpAvailable = false;
+        DifyImportResult result = importer.importDsl(MCP_TOOL_YAML, 1L);
+        assertTrue(result.warnings().stream()
+                .anyMatch(d -> DifyImportDiagnostic.MCP_TOOL_MAPPING_MISSING.equals(d.code())));
+        JsonNode mcp = objectMapper.readTree(result.graphJson())
+                .path("workflow").path("graph").path("nodes").get(1).path("data");
+        assertEquals("mcp", mcp.path("type").asText());
+        assertEquals("", mcp.path("server_id").asText());
     }
 
     @Test

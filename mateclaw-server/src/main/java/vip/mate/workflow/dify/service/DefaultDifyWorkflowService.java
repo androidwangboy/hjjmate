@@ -57,6 +57,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+// 修改人:祝奔；时间：2026-12-16T02:59:06.415Z；修改原因/内容：编译草稿时实时重算模型映射诊断，需 Optional/Set；代码来源：AI生成
+import java.util.Optional;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -254,12 +257,15 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             JsonNode stored = graph.path("_importDiagnostics");
             if (stored.isArray()) {
                 for (JsonNode item : stored) {
+                    String code = item.path("code").asText("");
                     // 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：知识检索节点已支持，忽略历史草稿中遗留的“不支持节点”诊断；代码来源：AI生成
-                    if (DifyImportDiagnostic.UNSUPPORTED_NODE.equals(item.path("code").asText(""))
+                    if (DifyImportDiagnostic.UNSUPPORTED_NODE.equals(code)
                             && "knowledge-retrieval".equals(item.path("nodeType").asText(null))) continue;
+                    // 修改人:祝奔；时间：2026-12-16T02:59:06.415Z；修改原因/内容：模型/MCP 映射诊断会随用户编辑变化，跳过导入期快照，改为按当前草稿实时重算；代码来源：AI生成
+                    if (isLiveRevalidatedDiagnostic(code)) continue;
                     diagnostics.add(new DifyImportDiagnostic(
                             DifyImportDiagnostic.Severity.valueOf(item.path("severity").asText("ERROR")),
-                            item.path("code").asText(""),
+                            code,
                             item.path("nodeId").asText(null),
                             item.path("nodeType").asText(null),
                             item.path("field").asText(null),
@@ -269,6 +275,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             JsonNode workflowGraph = graph.path("workflow").path("graph");
             if (workflowGraph.isObject()) {
                 DifyGraphValidator.validate(workflowGraph, entity.getMode(), diagnostics);
+                // 修改人:祝奔；时间：2026-12-16T02:59:06.415Z；修改原因/内容：编译阶段按当前草稿重新校验模型映射，模型修正后不再残留旧诊断；代码来源：AI生成
+                validateModelMappings(workflowGraph, workspaceId, diagnostics);
             }
             return new DifyImportResult(
                     entity.getDraftJson(), entity.getName(), entity.getMode(),
@@ -277,6 +285,47 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             throw e;
         } catch (Exception e) {
             throw new IllegalStateException("编译草稿失败", e);
+        }
+    }
+
+    // 修改人:祝奔；时间：2026-12-16T02:59:06.415Z；修改原因/内容：编译期诊断实时化：标记可随编辑变化而需重算的导入期诊断码，并按当前草稿重跑模型映射校验；代码来源：AI生成
+    /** 这些诊断依赖可编辑的模型/MCP 配置，导入期快照会过期，编译时须跳过并按当前图重新生成。 */
+    private static boolean isLiveRevalidatedDiagnostic(String code) {
+        return DifyImportDiagnostic.MODEL_MAPPING_MISSING.equals(code)
+                || DifyImportDiagnostic.MCP_TOOL_MAPPING_MISSING.equals(code);
+    }
+
+    /** 按当前草稿的 LLM 类节点实时校验模型映射，替代过期的导入期快照诊断。 */
+    private void validateModelMappings(JsonNode graph, long workspaceId,
+                                       List<DifyImportDiagnostic> diagnostics) {
+        JsonNode nodes = graph.path("nodes");
+        if (!nodes.isArray()) return;
+        Set<String> modelTypes = Set.of("llm", "question-classifier", "parameter-extractor");
+        for (JsonNode node : nodes) {
+            if (!node.isObject()) continue;
+            String nodeId = node.path("id").asText("");
+            JsonNode data = node.path("data");
+            String type = data.path("type").asText("");
+            if (!modelTypes.contains(type)) continue;
+            JsonNode model = data.path("model");
+            String provider = model.path("provider").asText("");
+            String modelName = model.path("name").asText("");
+            if (provider.isBlank()) continue;
+            Optional<DifyModelMappingPort.ResolvedModel> resolved =
+                    modelMappingPort.resolve(workspaceId, provider, modelName);
+            if (resolved.isEmpty()) {
+                diagnostics.add(new DifyImportDiagnostic(
+                        DifyImportDiagnostic.Severity.ERROR,
+                        DifyImportDiagnostic.MODEL_MAPPING_MISSING,
+                        nodeId, type, "data.model",
+                        "模型 " + provider + "/" + modelName + " 未映射到工作区模型配置"));
+            } else if (resolved.get().providerId() == null || resolved.get().modelId() == null) {
+                diagnostics.add(new DifyImportDiagnostic(
+                        DifyImportDiagnostic.Severity.ERROR,
+                        DifyImportDiagnostic.MODEL_MAPPING_MISSING,
+                        nodeId, type, "data.model",
+                        "模型 " + provider + "/" + modelName + " 映射不完整"));
+            }
         }
     }
 

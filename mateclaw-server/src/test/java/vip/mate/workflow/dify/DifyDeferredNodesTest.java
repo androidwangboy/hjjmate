@@ -15,6 +15,8 @@ import vip.mate.workflow.dify.parser.DifyDslParser;
 import vip.mate.workflow.dify.runtime.*;
 import vip.mate.workflow.dify.runtime.nodes.DifyNodeRegistries;
 import vip.mate.workflow.dify.service.DifyModelMappingPort;
+// 修改人:祝奔；时间：2026-12-16T02:22:33.423Z；修改原因/内容：导入器新增 MCP 目录端口依赖，测试补空实现保持普通 tool 延期语义；代码来源：AI生成
+import vip.mate.workflow.dify.service.DifyMcpCatalogPort;
 
 import java.util.Map;
 import java.util.Optional;
@@ -33,7 +35,9 @@ class DifyDeferredNodesTest {
         objectMapper = new ObjectMapper();
         DifyModelMappingPort mappingPort = (workspaceId, provider, model) ->
                 Optional.of(new DifyModelMappingPort.ResolvedModel(provider, 1L));
-        importer = new DifyDslImporter(new DifyDslParser(objectMapper), mappingPort, objectMapper);
+        // 普通 tool 节点不带 provider_type=mcp，空解析端口不影响其延期诊断语义。
+        DifyMcpCatalogPort mcpPort = (providerName, providerId, toolName) -> Optional.empty();
+        importer = new DifyDslImporter(new DifyDslParser(objectMapper), mappingPort, mcpPort, objectMapper);
     }
 
     @Test
