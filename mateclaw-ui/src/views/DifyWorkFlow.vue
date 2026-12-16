@@ -93,6 +93,16 @@
               <div class="card-top">
                 <div class="card-icon" :style="cardIconStyle(wf)">{{ cardInitial(wf) }}</div>
                 <div class="card-top-meta">
+                  <!-- 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：当前登录人对该工作流有待审批时显示冒泡提醒及个数，点击直达审批；代码来源：AI生成 -->
+                  <span
+                    v-if="pendingApprovalCount(wf)"
+                    class="card-approval-badge"
+                    :title="t('difyWorkflow.cardApprovalBadge', { count: pendingApprovalCount(wf) })"
+                    @click.stop="openWorkflowApprovals()"
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                    {{ pendingApprovalCount(wf) > 99 ? '99+' : pendingApprovalCount(wf) }}
+                  </span>
                   <!-- 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：卡片展示发布/未发布修改状态；代码来源：AI生成 -->
                   <span v-if="wf.latestRevisionId" class="card-status" :class="{ 'card-status--dirty': Boolean(wf.dirty) }">
                     {{ Boolean(wf.dirty) ? t('difyWorkflow.dirtyBadge') : t('difyWorkflow.publishedBadge') }}
@@ -1398,6 +1408,8 @@ const approvalOpen = ref(false)
 const approvalLoading = ref(false)
 const approvalBusy = ref(false)
 const approvalRows = ref<DifyApprovalSummary[]>([])
+// 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：按工作流聚合当前登录人的待审批数，供卡片列表冒泡提醒；代码来源：AI生成
+const pendingApprovalCounts = ref<Record<string, number>>({})
 const approvalTotal = ref(0)
 const approvalPage = ref(1)
 const approvalSize = ref(15)
@@ -2110,6 +2122,8 @@ async function reload() {
   try {
     const res = await difyWorkflowApi.list(workspaceId())
     workflows.value = (res.data as unknown as DifyWorkflowSummary[]) ?? []
+    // 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：卡片列表刷新时同步刷新待审批个数气泡；代码来源：AI生成
+    void loadPendingApprovalCounts()
     if (selectedId.value) {
       const current = workflows.value.find((w) => w.id === selectedId.value)
       if (current) selected.value = current
@@ -2632,6 +2646,30 @@ function onApprovalDateChange() {
   void loadApprovals()
 }
 
+// 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：加载当前用户全部待审批并按工作流聚合计数，供卡片气泡展示；超过单页上限时按 99+ 显示；代码来源：AI生成
+async function loadPendingApprovalCounts() {
+  try {
+    const res = await difyWorkflowApi.listApprovals({ page: 1, size: 100 })
+    const counts: Record<string, number> = {}
+    ;(res.data?.records ?? []).forEach((row) => {
+      if (!row.workflowId) return
+      counts[row.workflowId] = (counts[row.workflowId] ?? 0) + 1
+    })
+    pendingApprovalCounts.value = counts
+  } catch {
+    pendingApprovalCounts.value = {}
+  }
+}
+
+function pendingApprovalCount(wf: DifyWorkflowSummary): number {
+  return pendingApprovalCounts.value[String(wf.id)] ?? 0
+}
+
+// 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：点击卡片待审批气泡直接打开审批弹框，不进入编辑器；代码来源：AI生成
+function openWorkflowApprovals() {
+  openApprovals()
+}
+
 async function loadApprovals() {
   approvalLoading.value = true
   try {
@@ -2716,6 +2754,8 @@ async function submitApproval(decision: 'APPROVE' | 'REJECT') {
       approvalDetail.value = { ...approvalDetail.value, status: settled, decision: settled }
     }
     void loadApprovals()
+    // 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：决策落库后立即刷新卡片待审批个数；代码来源：AI生成
+    void loadPendingApprovalCounts()
   })
   on('node_start', (data) => {
     const nodeId = String(data?.nodeId ?? '')
@@ -2764,6 +2804,7 @@ async function submitApproval(decision: 'APPROVE' | 'REJECT') {
       ? t('difyWorkflow.approvalResumeFailed')
       : t(decision === 'APPROVE' ? 'difyWorkflow.approvalApprovedToast' : 'difyWorkflow.approvalRejectedToast'))
     void refreshApprovalDetail(pauseId)
+    void loadPendingApprovalCounts()
   })
   on('error', (data) => {
     approvalStreaming.value = false
@@ -4169,6 +4210,10 @@ onMounted(async () => {
 .card-status { font-size: 10px; padding: 3px 7px; border-radius: 999px; background: var(--mc-primary-bg); color: var(--mc-primary); white-space: nowrap; }
 .card-status--dirty { background: rgba(230,126,34,.12); color: #e67e22; }
 .card-status--draft { background: var(--mc-bg-muted); color: var(--mc-text-tertiary); }
+/* 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：卡片待审批气泡徽标样式，脉冲动画突出提醒；代码来源：AI生成 */
+.card-approval-badge { display: inline-flex; align-items: center; gap: 3px; padding: 3px 7px; border-radius: 999px; background: #e74c3c; color: #fff; font-size: 10px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 6px rgba(231,76,60,.3); animation: approval-badge-pulse 2s ease-in-out infinite; }
+.card-approval-badge:hover { background: #c0392b; }
+@keyframes approval-badge-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
 .card-icon { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; letter-spacing: -.02em; flex-shrink: 0; }
 .card-mode { flex: none; font-size: 11px; padding: 4px 8px; border-radius: 999px; background: var(--mc-bg-muted); color: var(--mc-text-secondary); }
 .card-body { display: flex; flex-direction: column; gap: 4px; min-height: 56px; }

@@ -5140,6 +5140,8 @@ export default {
     approvalResumeEmpty: '等待后续节点执行…',
     approvalResumeDone: '后续节点已执行完成',
     approvalResumeFailed: '后续执行失败',
+    // 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：工作流卡片待审批个数冒泡提醒文案；代码来源：AI生成
+    cardApprovalBadge: '你有 {count} 条待审批，点击处理',
     waitingApprovalBadge: '待审批',
     waitingApprovalHint: '工作流已暂停，等待人工审批后继续',
     // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史抽屉文案；代码来源：AI生成

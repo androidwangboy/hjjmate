@@ -5050,6 +5050,8 @@ export default {
     approvalResumeEmpty: 'Waiting for downstream nodes…',
     approvalResumeDone: 'Downstream execution completed',
     approvalResumeFailed: 'Downstream execution failed',
+    // 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：工作流卡片待审批个数冒泡提醒文案；代码来源：AI生成
+    cardApprovalBadge: 'You have {count} pending approval(s), click to review',
     waitingApprovalBadge: 'Awaiting approval',
     waitingApprovalHint: 'Workflow paused, waiting for human approval to continue',
     // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：版本历史抽屉文案；代码来源：AI生成
