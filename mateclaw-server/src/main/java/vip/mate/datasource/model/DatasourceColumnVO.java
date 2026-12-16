@@ -9,6 +9,10 @@ import lombok.Data;
 @Data
 public class DatasourceColumnVO {
 
+    // 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增表名字段，支持一次性批量查询全部表字段后按表名分组；代码来源：AI生成
+    /** 所属表名（批量查询全部字段时填充，单表查询为空） */
+    private String tableName;
+
     /** 字段名称 */
     private String columnName;
 

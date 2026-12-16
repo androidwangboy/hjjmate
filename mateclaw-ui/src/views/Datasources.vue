@@ -240,9 +240,16 @@
       <div class="modal schema-modal">
         <div class="modal-header">
           <h2>{{ t('datasources.schema.title') }}<span v-if="schemaDs" class="schema-ds-name"> · {{ schemaDs.name }}</span></h2>
-          <button class="modal-close" @click="closeSchemaModal">
-            <el-icon><CloseBold /></el-icon>
-          </button>
+          <!-- 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：表字段维护弹框顶部新增按描述一键启用按钮，服务端批量处理；代码来源：AI生成 -->
+          <div class="schema-header-actions">
+            <button class="btn-primary schema-enable-btn" @click="enableAllByComment" :disabled="batchEnabling || schemaLoading || schemaTables.length === 0">
+              <span v-if="batchEnabling" class="spinner"></span>
+              <template v-else>{{ t('datasources.schema.enableAllByDesc') }}</template>
+            </button>
+            <button class="modal-close" @click="closeSchemaModal">
+              <el-icon><CloseBold /></el-icon>
+            </button>
+          </div>
         </div>
         <div class="schema-body">
           <div class="schema-left">
@@ -437,6 +444,8 @@ const schemaDs = ref<Datasource | null>(null)
 const schemaTables = ref<DbTable[]>([])
 const schemaKeyword = ref('')
 const selectedTableName = ref('')
+// 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增一键启用的批量处理中状态；代码来源：AI生成
+const batchEnabling = ref(false)
 
 // 修改人:祝奔；时间：2026-11-19T08:34:53.175Z；修改原因/内容：新增表集合接口返回类型与加载状态；代码来源：AI生成
 interface DatasourceTableVO {
@@ -734,6 +743,55 @@ async function selectSchemaTable(table: DbTable) {
   }
 }
 
+// 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增按描述一键启用：调用服务端批量接口一次完成查询与落库，成功后保留选中表刷新表集合与字段；代码来源：AI生成
+async function enableAllByComment() {
+  if (!schemaDs.value || batchEnabling.value) return
+  batchEnabling.value = true
+  try {
+    const res: any = await datasourceApi.enableByComment(schemaDs.value.id)
+    const stat = res.data || {}
+    mcToast.success(t('datasources.schema.enableAllSuccess', {
+      tables: stat.enabledTables ?? 0,
+      columns: stat.enabledColumns ?? 0,
+    }))
+    // 一键启用后保留当前选中表，重新加载表集合与字段以反映最新启用状态
+    await reloadSchemaAfterEnable()
+  } catch (e: any) {
+    mcToast.error(e?.message || t('datasources.schema.enableAllFailed'))
+  } finally {
+    batchEnabling.value = false
+  }
+}
+
+// 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增一键启用后的表集合与字段刷新逻辑，保留当前选中表；代码来源：AI生成
+async function reloadSchemaAfterEnable() {
+  if (!schemaDs.value) return
+  const keepName = selectedTableName.value
+  schemaLoading.value = true
+  try {
+    const res: any = await datasourceApi.tables(schemaDs.value.id)
+    const list: DatasourceTableVO[] = res.data || []
+    schemaTables.value = list.map(vo => ({
+      name: vo.tableName,
+      comment: vo.tableComment || '',
+      schema: vo.tableSchema || '',
+      type: vo.tableType || 'TABLE',
+      enabled: vo.enabled === true,
+      columns: [],
+    }))
+    const target = schemaTables.value.find(tb => tb.name === keepName) || schemaTables.value[0]
+    if (target) {
+      await selectSchemaTable(target)
+    } else {
+      selectedTableName.value = ''
+    }
+  } catch (e: any) {
+    mcToast.error(e?.message || t('datasources.schema.loadFailed'))
+  } finally {
+    schemaLoading.value = false
+  }
+}
+
 // 修改人:祝奔；时间：2026-12-01T01:13:26.322Z；修改原因/内容：保存表字段配置后保留弹框打开，便于连续维护无需重新打开；代码来源：AI生成
 async function saveSchema() {
   if (!schemaDs.value) return
@@ -917,6 +975,10 @@ async function saveSchema() {
 /* ===== Table schema modal ===== */
 .schema-modal { max-width: 1040px; height: min(80vh, 720px); }
 .schema-ds-name { margin-left: 4px; font-weight: 400; color: var(--mc-text-tertiary); }
+/* 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增表字段维护弹框顶部一键启用按钮的布局与紧凑样式；代码来源：AI生成 */
+.schema-header-actions { display: flex; align-items: center; gap: 10px; }
+.schema-enable-btn { padding: 6px 12px; font-size: 13px; }
+.schema-enable-btn:disabled { display: flex; align-items: center; justify-content: center; }
 /* 修改人:祝奔；时间：2026-11-19T08:22:08.586Z；修改原因/内容：禁用状态下的表字段维护按钮不显示悬停高亮；代码来源：AI生成 */
 .schema-btn:not(:disabled):hover { border-color: var(--mc-primary); color: var(--mc-primary); }
 .schema-body { flex: 1; display: flex; min-height: 0; }

@@ -2696,6 +2696,10 @@ export default {
       columnsLoadFailed: 'Failed to load columns',
       // 修改人:祝奔；时间：2026-11-19T09:18:14.021Z；修改原因/内容：新增表字段配置保存失败文案；代码来源：AI生成
       saveFailed: 'Failed to save table field configuration',
+      // 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增按描述一键启用按钮、成功统计与失败文案；代码来源：AI生成
+      enableAllByDesc: 'Enable All (by Description)',
+      enableAllSuccess: 'Enabled {tables} tables and {columns} columns by description',
+      enableAllFailed: 'Failed to enable all by description',
     },
   },
   wiki: {

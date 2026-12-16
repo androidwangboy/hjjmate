@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vip.mate.datasource.model.DatasourceColumnSaveItem;
+// 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增批量字段查询所需 VO 与服务依赖，用于一次性查询全部字段并按描述一键启用；代码来源：AI生成
+import vip.mate.datasource.model.DatasourceColumnVO;
 import vip.mate.datasource.model.DatasourceEntity;
 import vip.mate.datasource.model.DatasourceTableColEntity;
 import vip.mate.datasource.model.DatasourceTableEntity;
@@ -43,6 +45,8 @@ public class DatasourceTableService {
     private final DatasourceConnectionManager connectionManager;
     private final DatasourceTableMapper datasourceTableMapper;
     private final DatasourceTableColMapper colMapper;
+    // 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：注入字段服务，支持一次性批量查询全部字段供一键启用使用；代码来源：AI生成
+    private final DatasourceTableColService datasourceTableColService;
 
     /**
      * 根据数据源 ID 查询表集合
@@ -289,5 +293,74 @@ public class DatasourceTableService {
             col.setEnabled(Boolean.TRUE.equals(colItem.getEnabled()));
             colMapper.updateById(col);
         }
+    }
+
+    // 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增按描述一键启用逻辑：表描述非空启用表、字段描述非空启用字段，其余保持原状，构造完整请求复用 saveTables 一次落库；代码来源：AI生成
+    /**
+     * 按描述一键启用表及字段（表描述非空启用表，字段描述非空启用字段，其余保持原状）
+     *
+     * @return 统计信息：表总数、启用表数、字段总数、启用字段数
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> enableByComment(Long datasourceId) {
+        if (datasourceId == null) {
+            throw new MateClawException("err.datasource.invalid_param", "数据源 ID 不能为空");
+        }
+        // 一次性批量查询表集合与全部字段集合（各 1 次外部库连接）
+        List<DatasourceTableVO> tables = listTables(datasourceId);
+        List<DatasourceColumnVO> allColumns = datasourceTableColService.listAllColumns(datasourceId);
+        Map<String, List<DatasourceColumnVO>> columnsByTable = allColumns.stream()
+                .filter(c -> c.getTableName() != null && !c.getTableName().isBlank())
+                .collect(Collectors.groupingBy(DatasourceColumnVO::getTableName));
+
+        // 构造完整保存请求：所有表 + 所有字段，按描述决定是否启用，其余保持原状
+        List<DatasourceTableSaveItem> items = new ArrayList<>();
+        int enabledTableCount = 0;
+        int enabledColumnCount = 0;
+        int totalColumnCount = 0;
+        for (DatasourceTableVO table : tables) {
+            String tableName = table.getTableName();
+            if (tableName == null || tableName.isBlank()) continue;
+
+            DatasourceTableSaveItem tableItem = new DatasourceTableSaveItem();
+            tableItem.setTableName(tableName);
+            tableItem.setTableComment(table.getTableComment());
+            tableItem.setTableSchema(table.getTableSchema());
+            tableItem.setTableType(table.getTableType());
+            boolean tableEnabled = Boolean.TRUE.equals(table.getEnabled())
+                    || (table.getTableComment() != null && !table.getTableComment().isBlank());
+            tableItem.setEnabled(tableEnabled);
+            if (tableEnabled) enabledTableCount++;
+
+            List<DatasourceColumnVO> cols = columnsByTable.getOrDefault(tableName, Collections.emptyList());
+            List<DatasourceColumnSaveItem> colItems = new ArrayList<>();
+            for (DatasourceColumnVO col : cols) {
+                DatasourceColumnSaveItem colItem = new DatasourceColumnSaveItem();
+                colItem.setColumnName(col.getColumnName());
+                colItem.setColumnType(col.getColumnType());
+                colItem.setColumnComment(col.getColumnComment());
+                colItem.setCustomComment(col.getCustomComment());
+                boolean colEnabled = Boolean.TRUE.equals(col.getEnabled())
+                        || (col.getColumnComment() != null && !col.getColumnComment().isBlank());
+                colItem.setEnabled(colEnabled);
+                if (colEnabled) enabledColumnCount++;
+                totalColumnCount++;
+                colItems.add(colItem);
+            }
+            tableItem.setColumns(colItems);
+            items.add(tableItem);
+        }
+
+        DatasourceTableSaveRequest request = new DatasourceTableSaveRequest();
+        request.setDatasourceId(String.valueOf(datasourceId));
+        request.setTables(items);
+        saveTables(request);
+
+        Map<String, Object> stat = new HashMap<>();
+        stat.put("totalTables", items.size());
+        stat.put("enabledTables", enabledTableCount);
+        stat.put("totalColumns", totalColumnCount);
+        stat.put("enabledColumns", enabledColumnCount);
+        return stat;
     }
 }

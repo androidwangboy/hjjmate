@@ -102,6 +102,14 @@ public class DatasourceController {
         return R.ok();
     }
 
+    // 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增按描述一键启用表及字段接口，服务端批量处理并返回统计；代码来源：AI生成
+    @Operation(summary = "按描述一键启用表及字段")
+    @PostMapping("/{id}/tables/enable-by-comment")
+    @RequireGlobalAdmin
+    public R<Map<String, Object>> enableByComment(@PathVariable Long id) {
+        return R.ok(datasourceTableService.enableByComment(id));
+    }
+
     @Operation(summary = "启用/禁用数据源")
     @PutMapping("/{id}/toggle")
     @RequireGlobalAdmin
