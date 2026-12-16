@@ -218,6 +218,58 @@ export function buildChatStreamRequestBody(content: string, options: SendMessage
   return body
 }
 
+// 修改人:祝奔；时间：2026-12-16T06:52:13.272Z；修改原因/内容：抽出权威全文替换的纯函数，供 final_answer_replace 事件复用并可单测；代码来源：AI生成
+/**
+ * Replace the message's text part with the authoritative final answer.
+ * Appending is not an option here: the live stream already rendered a draft
+ * whose wiki source lines may have been rewritten server-side in place.
+ */
+export function authoritativeMessageUpdate(
+  parts: MessageContentPart[] | undefined,
+  authoritative: string
+): { contentParts: MessageContentPart[]; content: string } {
+  const next = [...(parts || [])]
+  const textIdx = next.findLastIndex(p => p.type === 'text')
+  if (textIdx >= 0) {
+    next[textIdx] = { ...next[textIdx], text: authoritative, visibleLength: authoritative.length }
+  } else {
+    next.push({ type: 'text', text: authoritative, visibleLength: authoritative.length })
+  }
+  return {
+    contentParts: next,
+    content: next.filter(p => p.type === 'text').map(p => p.text || '').join('\n'),
+  }
+}
+
+// 修改人:祝奔；时间：2026-12-16T07:16:38.191Z；修改原因/内容：识别被 iteration_end 关闭的旧正文草稿段，权威替换时一并移除，避免同一答案显示两份；代码来源：AI生成
+/**
+ * Content segments whose opening text also appears in the authoritative answer
+ * are drafts of that same answer — typically the span closed by iteration_end
+ * before the final_answer broadcast opened a new one. They must be removed
+ * when the authoritative text replaces the answer; unrelated narration stays.
+ */
+export function draftContentSegmentIndexes(
+  segments: MessageSegment[],
+  keepIndex: number,
+  authoritative: string
+): number[] {
+  // 来源行本身会被服务端改写，不能拿它比对；只取第一个 [n] 之前的正文前导，
+  // 这段在草稿与权威答案里是一致的，足以判定"同一答案的旧版本"。
+  const signature = (text: string) => {
+    const clean = (text || '').trim()
+    const firstCitation = clean.search(/\[\d+\]/)
+    return (firstCitation >= 0 ? clean.slice(0, firstCitation) : clean).trim().slice(0, 80)
+  }
+  const authoritativeSignature = signature(authoritative)
+  const out: number[] = []
+  for (let i = 0; i < segments.length; i++) {
+    if (i === keepIndex || segments[i].type !== 'content') continue
+    const candidate = signature(segments[i].text || '')
+    if (candidate && authoritativeSignature.startsWith(candidate)) out.push(i)
+  }
+  return out
+}
+
 export function useChat(options: UseChatOptions): UseChatReturn {
   const { baseUrl, token, onStreamEnd } = options
   const thinkingLevelRef = options.thinkingLevel
@@ -570,6 +622,40 @@ export function useChat(options: UseChatOptions): UseChatReturn {
       seg.kind = kind
       flushSegmentsToMessage()
     }
+  })
+
+  // 修改人:祝奔；时间：2026-12-16T06:52:13.272Z；修改原因/内容：新增 final_answer_replace 处理，用服务端权威全文覆盖流式临时稿，修复来源表格规范化后两份回答且来源不一致；代码来源：AI生成
+  // 后端只在正文被服务端改写（来源表格追加/就地规范化）时发此事件：模型原始正文已经
+  // 逐字流式展示，final_answer 广播又把权威全文追加了一次，这里整段覆盖而不是再追加。
+  stream.on('final_answer_replace', (data) => {
+    if (isStaleEvent(data)) return
+    const authoritative = typeof data?.text === 'string' ? data.text : ''
+    const assistantId = currentAssistantId.value
+    if (!authoritative || !assistantId) return
+
+    // iteration_end 会把流式正文段标记 completed，最终答案的 content_delta 于是另起
+    // 一段；先把属于同一答案的旧草稿段移除，只保留权威段，否则页面仍显示两份。
+    // 修改人:祝奔；时间：2026-12-16T07:16:38.191Z；修改原因/内容：权威替换时移除同一答案的旧草稿段，消除重复回答；代码来源：AI生成
+    const keepIndex = currentSegments.value.findLastIndex((s: MessageSegment) => s.type === 'content')
+    for (const idx of draftContentSegmentIndexes(currentSegments.value, keepIndex, authoritative).reverse()) {
+      currentSegments.value.splice(idx, 1)
+    }
+    let seg = currentSegments.value.findLast((s: MessageSegment) => s.type === 'content')
+    if (!seg) {
+      seg = { id: genSegId(), type: 'content', status: 'running', text: '', timestamp: Date.now() }
+      applyIterationTags(seg)
+      currentSegments.value.push(seg)
+    }
+    seg.text = authoritative
+
+    // 顶层 content / contentParts 同步替换：复制、TTS、历史重建都读它
+    const msg = getMessage(assistantId)
+    if (msg) {
+      updateMessage(assistantId, authoritativeMessageUpdate(msg.contentParts, authoritative))
+    }
+    // 关闭流式时正文暂存在 bufferedText；权威文本已直接写入消息，清空避免 done 阶段再追加一份
+    if (!streamEnabled.value) bufferedText = ''
+    flushSegmentsToMessage(true)
   })
 
   stream.on('thinking_delta', (data) => {

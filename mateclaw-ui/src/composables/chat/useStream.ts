@@ -32,6 +32,8 @@ export type SSEEventType =
   // Producer-assigned content semantics of the span that just closed its
   // completion (pre_tool_narration / grounded_narration / final_answer)
   | 'segment_kind'
+  // 修改人:祝奔；时间：2026-12-16T06:52:13.272Z；修改原因/内容：新增权威最终答案替换事件，用于前端覆盖服务端改写过来源表格的临时流式正文；代码来源：AI生成
+  | 'final_answer_replace'
   // Interrupt + Queue 事件
   | 'heartbeat'
   | 'turn_interrupt_requested'

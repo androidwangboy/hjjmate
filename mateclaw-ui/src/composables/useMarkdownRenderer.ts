@@ -617,67 +617,59 @@ let streamingRenderMode = false
 // title map, then replaces every [n] marker in the answer body with a
 // clickable <a> and wraps entire source-table rows so the full line is
 // clickable.
+// 修改人:祝奔；时间：2026-12-16T07:32:41.134Z；修改原因/内容：修复来源表出现在正文中间时，其后正文的 [n] 引用不再渲染成链接：改为从全文建索引映射并逐行处理，来源行整行链接化、其余正文行只替换标记；代码来源：AI生成
 function preprocessWikiCitations(text: string): string {
-  let sourceIdx = -1
-  const dblIdx = text.indexOf('\n\n来源：')
-  if (dblIdx >= 0) {
-    sourceIdx = dblIdx + 2
-  } else {
-    const sngIdx = text.indexOf('\n来源：')
-    if (sngIdx >= 0) {
-      sourceIdx = sngIdx + 1
-    } else if (text.startsWith('来源：')) {
-      sourceIdx = 0
-    }
-  }
-  if (sourceIdx < 0) return text
+  // A source table is required before any citation is treated as live — plain
+  // [1] text in an unrelated answer must not turn into a link.
+  if (!text.includes('来源：')) return text
 
-  const body = text.slice(0, sourceIdx)
-  const sourceSection = text.slice(sourceIdx)
-
+  // Build the index → title map from EVERY source row in the whole answer.
+  // The previous version only scanned the section after the FIRST "来源：",
+  // so a model that placed a source table mid-answer left every [n] after it
+  // unlinked (the body slice ended at that first table).
   const map = new Map<number, string>()
   const sourceLineRe = /^\[(\d+)\]\s+(.+)$/gm
   let slMatch: RegExpExecArray | null
-  while ((slMatch = sourceLineRe.exec(sourceSection)) !== null) {
+  while ((slMatch = sourceLineRe.exec(text)) !== null) {
     const index = parseInt(slMatch[1], 10)
     if (map.has(index)) continue
-    const fullContent = slMatch[2].trim()
-    const title = fullContent.split(' - ')[0].trim()
+    const title = slMatch[2].trim().split(' - ')[0].trim()
     if (title) map.set(index, title)
   }
   if (map.size === 0) return text
 
-  // Body: replace only the [n] marker.
-  const bodyWithCitations = body.replace(
-    /\[(\d+)\]/g,
-    (match, indexStr: string) => {
-      const idx = parseInt(indexStr, 10)
-      const title = map.get(idx)
-      if (!title) return match
-      return (
-        '<a class="wiki-citation" href="#" data-citation-index="' + idx +
-        '" data-citation-title="' + escapeHtml(title) +
-        '">' + match + '</a>'
-      )
-    },
-  )
+  const linkMarker = (match: string, indexStr: string): string => {
+    const idx = parseInt(indexStr, 10)
+    const title = map.get(idx)
+    if (!title) return match
+    return (
+      '<a class="wiki-citation" href="#" data-citation-index="' + idx +
+      '" data-citation-title="' + escapeHtml(title) +
+      '">' + match + '</a>'
+    )
+  }
+  const sourceRowRe = /^(\s*\[(\d+)\]\s+.+)$/
 
-  // Source table: wrap the entire row.
-  const sourceWithCitations = sourceSection.replace(
-    /^(\s*\[(\d+)\]\s+.+)$/gm,
-    (fullLine, _content, indexStr: string) => {
-      const idx = parseInt(indexStr, 10)
-      const title = map.get(idx)
-      if (!title) return fullLine
-      return (
-        '<a class="wiki-citation" href="#" data-citation-index="' + idx +
-        '" data-citation-title="' + escapeHtml(title) +
-        '">' + fullLine + '</a>'
-      )
-    },
-  )
-
-  return bodyWithCitations + sourceWithCitations
+  // Process line by line so a source row is wrapped as a whole while [n]
+  // markers anywhere else — including body text after a mid-answer table —
+  // still become links.
+  return text
+    .split('\n')
+    .map((line) => {
+      const row = sourceRowRe.exec(line)
+      if (row) {
+        const idx = parseInt(row[2], 10)
+        if (map.has(idx)) {
+          return (
+            '<a class="wiki-citation" href="#" data-citation-index="' + idx +
+            '" data-citation-title="' + escapeHtml(map.get(idx)!) +
+            '">' + row[1] + '</a>'
+          )
+        }
+      }
+      return line.replace(/\[(\d+)\]/g, linkMarker)
+    })
+    .join('\n')
 }
 
 export function useMarkdownRenderer() {
