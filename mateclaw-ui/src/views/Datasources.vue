@@ -242,9 +242,14 @@
           <h2>{{ t('datasources.schema.title') }}<span v-if="schemaDs" class="schema-ds-name"> · {{ schemaDs.name }}</span></h2>
           <!-- 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：表字段维护弹框顶部新增按描述一键启用按钮，服务端批量处理；代码来源：AI生成 -->
           <div class="schema-header-actions">
-            <button class="btn-primary schema-enable-btn" @click="enableAllByComment" :disabled="batchEnabling || schemaLoading || schemaTables.length === 0">
+            <button class="btn-primary schema-enable-btn" @click="enableAllByComment" :disabled="batchEnabling || batchDisabling || schemaLoading || schemaTables.length === 0">
               <span v-if="batchEnabling" class="spinner"></span>
               <template v-else>{{ t('datasources.schema.enableAllByDesc') }}</template>
+            </button>
+            <!-- 修改人:祝奔；时间：2026-12-17T01:38:29.879Z；修改原因/内容：表字段维护弹框顶部新增一键禁用按钮，服务端批量将所有表及字段禁用；代码来源：AI生成 -->
+            <button class="btn-secondary schema-disable-btn" @click="disableAll" :disabled="batchDisabling || batchEnabling || schemaLoading || schemaTables.length === 0">
+              <span v-if="batchDisabling" class="spinner"></span>
+              <template v-else>{{ t('datasources.schema.disableAll') }}</template>
             </button>
             <button class="modal-close" @click="closeSchemaModal">
               <el-icon><CloseBold /></el-icon>
@@ -446,6 +451,8 @@ const schemaKeyword = ref('')
 const selectedTableName = ref('')
 // 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增一键启用的批量处理中状态；代码来源：AI生成
 const batchEnabling = ref(false)
+// 修改人:祝奔；时间：2026-12-17T01:38:29.879Z；修改原因/内容：新增一键禁用的批量处理中状态；代码来源：AI生成
+const batchDisabling = ref(false)
 
 // 修改人:祝奔；时间：2026-11-19T08:34:53.175Z；修改原因/内容：新增表集合接口返回类型与加载状态；代码来源：AI生成
 interface DatasourceTableVO {
@@ -763,6 +770,26 @@ async function enableAllByComment() {
   }
 }
 
+// 修改人:祝奔；时间：2026-12-17T01:38:29.879Z；修改原因/内容：新增一键禁用：调用服务端批量接口将所有表及字段禁用，成功后保留选中表刷新表集合与字段；代码来源：AI生成
+async function disableAll() {
+  if (!schemaDs.value || batchDisabling.value) return
+  batchDisabling.value = true
+  try {
+    const res: any = await datasourceApi.disableAll(schemaDs.value.id)
+    const stat = res.data || {}
+    mcToast.success(t('datasources.schema.disableAllSuccess', {
+      tables: stat.disabledTables ?? 0,
+      columns: stat.disabledColumns ?? 0,
+    }))
+    // 一键禁用后保留当前选中表，重新加载表集合与字段以反映最新启用状态
+    await reloadSchemaAfterEnable()
+  } catch (e: any) {
+    mcToast.error(e?.message || t('datasources.schema.disableAllFailed'))
+  } finally {
+    batchDisabling.value = false
+  }
+}
+
 // 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增一键启用后的表集合与字段刷新逻辑，保留当前选中表；代码来源：AI生成
 async function reloadSchemaAfterEnable() {
   if (!schemaDs.value) return
@@ -979,6 +1006,9 @@ async function saveSchema() {
 .schema-header-actions { display: flex; align-items: center; gap: 10px; }
 .schema-enable-btn { padding: 6px 12px; font-size: 13px; }
 .schema-enable-btn:disabled { display: flex; align-items: center; justify-content: center; }
+/* 修改人:祝奔；时间：2026-12-17T01:38:29.879Z；修改原因/内容：新增一键禁用按钮的紧凑样式，与一键启用按钮保持一致；代码来源：AI生成 */
+.schema-disable-btn { padding: 6px 12px; font-size: 13px; }
+.schema-disable-btn:disabled { display: flex; align-items: center; justify-content: center; }
 /* 修改人:祝奔；时间：2026-11-19T08:22:08.586Z；修改原因/内容：禁用状态下的表字段维护按钮不显示悬停高亮；代码来源：AI生成 */
 .schema-btn:not(:disabled):hover { border-color: var(--mc-primary); color: var(--mc-primary); }
 .schema-body { flex: 1; display: flex; min-height: 0; }
@@ -1016,7 +1046,8 @@ async function saveSchema() {
 /* 修改人:祝奔；时间：2026-11-19T09:02:06.584Z；修改原因/内容：新增字段加载中样式；代码来源：AI生成 */
 .schema-columns-loading { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 24px 0; font-size: 13px; color: var(--mc-text-tertiary); }
 .schema-columns-table { width: 100%; border-collapse: collapse; }
-.schema-columns-table th { position: sticky; top: 0; padding: 8px 10px; text-align: left; font-size: 11px; font-weight: 600; color: var(--mc-text-tertiary); background: var(--mc-bg-sunken); border-bottom: 1px solid var(--mc-border-light); white-space: nowrap; }
+/* 修改人:祝奔；时间：2026-12-17T01:47:41.933Z；修改原因/内容：修复向下滚动字段列表时行内启用开关覆盖吸顶表头的问题，为吸顶表头增加层级；代码来源：AI生成 */
+.schema-columns-table th { position: sticky; top: 0; z-index: 2; padding: 8px 10px; text-align: left; font-size: 11px; font-weight: 600; color: var(--mc-text-tertiary); background: var(--mc-bg-sunken); border-bottom: 1px solid var(--mc-border-light); white-space: nowrap; }
 .schema-columns-table td { padding: 6px 10px; font-size: 13px; color: var(--mc-text-primary); border-bottom: 1px solid var(--mc-border-light); }
 .schema-columns-table tr:last-child td { border-bottom: none; }
 .col-name { font-weight: 600; font-family: 'SF Mono', 'Fira Code', monospace; }

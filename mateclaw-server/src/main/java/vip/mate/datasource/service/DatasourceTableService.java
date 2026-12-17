@@ -363,4 +363,65 @@ public class DatasourceTableService {
         stat.put("enabledColumns", enabledColumnCount);
         return stat;
     }
+
+    // 修改人:祝奔；时间：2026-12-17T01:38:29.879Z；修改原因/内容：新增一键禁用逻辑：所有表及字段均置为不启用，构造完整请求复用 saveTables 一次落库并返回统计；代码来源：AI生成
+    /**
+     * 一键禁用所有表及字段
+     *
+     * @return 统计信息：表总数、禁用表数、字段总数、禁用字段数
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> disableAll(Long datasourceId) {
+        if (datasourceId == null) {
+            throw new MateClawException("err.datasource.invalid_param", "数据源 ID 不能为空");
+        }
+        // 一次性批量查询表集合与全部字段集合（各 1 次外部库连接）
+        List<DatasourceTableVO> tables = listTables(datasourceId);
+        List<DatasourceColumnVO> allColumns = datasourceTableColService.listAllColumns(datasourceId);
+        Map<String, List<DatasourceColumnVO>> columnsByTable = allColumns.stream()
+                .filter(c -> c.getTableName() != null && !c.getTableName().isBlank())
+                .collect(Collectors.groupingBy(DatasourceColumnVO::getTableName));
+
+        // 构造完整保存请求：所有表 + 所有字段，一律不启用
+        List<DatasourceTableSaveItem> items = new ArrayList<>();
+        int totalColumnCount = 0;
+        for (DatasourceTableVO table : tables) {
+            String tableName = table.getTableName();
+            if (tableName == null || tableName.isBlank()) continue;
+
+            DatasourceTableSaveItem tableItem = new DatasourceTableSaveItem();
+            tableItem.setTableName(tableName);
+            tableItem.setTableComment(table.getTableComment());
+            tableItem.setTableSchema(table.getTableSchema());
+            tableItem.setTableType(table.getTableType());
+            tableItem.setEnabled(false);
+
+            List<DatasourceColumnVO> cols = columnsByTable.getOrDefault(tableName, Collections.emptyList());
+            List<DatasourceColumnSaveItem> colItems = new ArrayList<>();
+            for (DatasourceColumnVO col : cols) {
+                DatasourceColumnSaveItem colItem = new DatasourceColumnSaveItem();
+                colItem.setColumnName(col.getColumnName());
+                colItem.setColumnType(col.getColumnType());
+                colItem.setColumnComment(col.getColumnComment());
+                colItem.setCustomComment(col.getCustomComment());
+                colItem.setEnabled(false);
+                colItems.add(colItem);
+                totalColumnCount++;
+            }
+            tableItem.setColumns(colItems);
+            items.add(tableItem);
+        }
+
+        DatasourceTableSaveRequest request = new DatasourceTableSaveRequest();
+        request.setDatasourceId(String.valueOf(datasourceId));
+        request.setTables(items);
+        saveTables(request);
+
+        Map<String, Object> stat = new HashMap<>();
+        stat.put("totalTables", items.size());
+        stat.put("disabledTables", items.size());
+        stat.put("totalColumns", totalColumnCount);
+        stat.put("disabledColumns", totalColumnCount);
+        return stat;
+    }
 }

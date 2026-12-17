@@ -110,6 +110,14 @@ public class DatasourceController {
         return R.ok(datasourceTableService.enableByComment(id));
     }
 
+    // 修改人:祝奔；时间：2026-12-17T01:38:29.879Z；修改原因/内容：新增一键禁用所有表及字段接口，服务端批量处理并返回统计；代码来源：AI生成
+    @Operation(summary = "一键禁用所有表及字段")
+    @PostMapping("/{id}/tables/disable-all")
+    @RequireGlobalAdmin
+    public R<Map<String, Object>> disableAll(@PathVariable Long id) {
+        return R.ok(datasourceTableService.disableAll(id));
+    }
+
     @Operation(summary = "启用/禁用数据源")
     @PutMapping("/{id}/toggle")
     @RequireGlobalAdmin

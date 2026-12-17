@@ -552,6 +552,8 @@ export const datasourceApi = {
   saveSchema: (data: any) => http.post('/datasources/tables/save', data),
   // 修改人:祝奔；时间：2026-12-16T09:05:51.100Z；修改原因/内容：新增按描述一键启用表及字段接口，服务端批量处理并返回统计；代码来源：AI生成
   enableByComment: (id: string | number) => http.post(`/datasources/${id}/tables/enable-by-comment`),
+  // 修改人:祝奔；时间：2026-12-17T01:38:29.879Z；修改原因/内容：新增一键禁用所有表及字段接口，服务端批量处理并返回统计；代码来源：AI生成
+  disableAll: (id: string | number) => http.post(`/datasources/${id}/tables/disable-all`),
 }
 
 // ==================== Tool ====================

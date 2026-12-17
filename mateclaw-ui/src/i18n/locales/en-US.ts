@@ -2700,6 +2700,10 @@ export default {
       enableAllByDesc: 'Enable All (by Description)',
       enableAllSuccess: 'Enabled {tables} tables and {columns} columns by description',
       enableAllFailed: 'Failed to enable all by description',
+      // 修改人:祝奔；时间：2026-12-17T01:38:29.879Z；修改原因/内容：新增一键禁用按钮、成功统计与失败文案；代码来源：AI生成
+      disableAll: 'Disable All',
+      disableAllSuccess: 'Disabled {tables} tables and {columns} columns',
+      disableAllFailed: 'Failed to disable all',
     },
   },
   wiki: {

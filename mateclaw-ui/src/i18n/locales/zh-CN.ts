@@ -2543,6 +2543,10 @@ export default {
       enableAllByDesc: '一键启用（按描述）',
       enableAllSuccess: '已按描述启用 {tables} 张表、{columns} 个字段',
       enableAllFailed: '一键启用失败',
+      // 修改人:祝奔；时间：2026-12-17T01:38:29.879Z；修改原因/内容：新增一键禁用按钮、成功统计与失败文案；代码来源：AI生成
+      disableAll: '一键禁用',
+      disableAllSuccess: '已禁用 {tables} 张表、{columns} 个字段',
+      disableAllFailed: '一键禁用失败',
     },
   },
   notifications: {
