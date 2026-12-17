@@ -1773,6 +1773,8 @@ export interface DifyImportDiagnostic {
   nodeType?: string | null
   field?: string | null
   message: string
+  // 修改人:祝奔；时间：2026-12-17T04:46:41.455Z；修改原因/内容：诊断新增节点标题字段，便于列表展示可读名称；代码来源：AI生成
+  nodeTitle?: string | null
 }
 
 export interface DifyCompileResult {

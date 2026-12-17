@@ -323,7 +323,9 @@ public class DifyGraphEngine {
                 workspaceId, sink, username, baseUrl);
         sink.nodeStart(node.id(), node.type(), title);
         // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：节点执行前快照变量池作为入参，供调试详情展示；代码来源：AI生成
-        JsonNode inputs = variablePool.snapshot();
+        // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：执行前先对全量快照做遮蔽，执行后按本节点实际读取的 selector 过滤作为入参；代码来源：AI生成
+        JsonNode fullSnapshot = variablePool.snapshot();
+        variablePool.beginInputCapture();
 
         int maxRetries = retryMax(node.data());
         int retryCount = 0;
@@ -340,6 +342,9 @@ public class DifyGraphEngine {
             sleep(Math.min(retryInterval(node.data()), config.retryIntervalCapMs()));
             result = handler.execute(context);
         }
+        // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：结束入参采集，仅保留本节点执行期间读取到的变量；代码来源：AI生成
+        Set<String> captured = variablePool.endInputCapture();
+        JsonNode inputs = variablePool.filterSnapshot(fullSnapshot, captured);
 
         // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：停止信号优先于错误策略，直接落 ABORTED；代码来源：AI生成
         if (sink.isStopRequested()) {

@@ -253,8 +253,9 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         }
         try {
             ObjectNode graph = (ObjectNode) objectMapper.readTree(entity.getDraftJson());
+            //DifyImportResult difyImportResult = difyDslImporter.importDsl(entity.getDraftJson(), workspaceId);
             List<DifyImportDiagnostic> diagnostics = new ArrayList<>();
-            JsonNode stored = graph.path("_importDiagnostics");
+            /* JsonNode stored = graph.path("_importDiagnostics");
             if (stored.isArray()) {
                 for (JsonNode item : stored) {
                     String code = item.path("code").asText("");
@@ -271,12 +272,14 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
                             item.path("field").asText(null),
                             item.path("message").asText("")));
                 }
-            }
+            } */
             JsonNode workflowGraph = graph.path("workflow").path("graph");
             if (workflowGraph.isObject()) {
                 DifyGraphValidator.validate(workflowGraph, entity.getMode(), diagnostics);
                 // 修改人:祝奔；时间：2026-12-16T02:59:06.415Z；修改原因/内容：编译阶段按当前草稿重新校验模型映射，模型修正后不再残留旧诊断；代码来源：AI生成
                 validateModelMappings(workflowGraph, workspaceId, diagnostics);
+                // 修改人:祝奔；时间：2026-12-17T04:46:41.455Z；修改原因/内容：编译诊断按 nodeId 回填节点标题，前端与日志可直接展示可读名称；代码来源：AI生成
+                diagnostics = fillNodeTitles(diagnostics, collectNodeTitles(workflowGraph));
             }
             return new DifyImportResult(
                     entity.getDraftJson(), entity.getName(), entity.getMode(),
@@ -289,6 +292,32 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     }
 
     // 修改人:祝奔；时间：2026-12-16T02:59:06.415Z；修改原因/内容：编译期诊断实时化：标记可随编辑变化而需重算的导入期诊断码，并按当前草稿重跑模型映射校验；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-17T04:46:41.455Z；修改原因/内容：收集归一化图中节点 id 到展示标题的映射，标题缺失时回退节点 id；代码来源：AI生成
+    private static Map<String, String> collectNodeTitles(JsonNode graph) {
+        Map<String, String> titles = new LinkedHashMap<>();
+        JsonNode nodes = graph.path("nodes");
+        if (!nodes.isArray()) return titles;
+        for (JsonNode node : nodes) {
+            String id = node.path("id").asText("");
+            if (id.isBlank()) continue;
+            String title = node.path("data").path("title").asText("");
+            if (title.isBlank()) title = node.path("title").asText("");
+            titles.put(id, title.isBlank() ? id : title);
+        }
+        return titles;
+    }
+
+    // 修改人:祝奔；时间：2026-12-17T04:46:41.455Z；修改原因/内容：按 nodeId 为诊断回填节点标题，匹配不到节点时保持原诊断；代码来源：AI生成
+    private static List<DifyImportDiagnostic> fillNodeTitles(
+            List<DifyImportDiagnostic> diagnostics, Map<String, String> titleByNodeId) {
+        List<DifyImportDiagnostic> enriched = new ArrayList<>(diagnostics.size());
+        for (DifyImportDiagnostic diagnostic : diagnostics) {
+            String title = diagnostic.nodeId() == null ? null : titleByNodeId.get(diagnostic.nodeId());
+            enriched.add(title == null ? diagnostic : diagnostic.withNodeTitle(title));
+        }
+        return enriched;
+    }
+
     /** 这些诊断依赖可编辑的模型/MCP 配置，导入期快照会过期，编译时须跳过并按当前图重新生成。 */
     private static boolean isLiveRevalidatedDiagnostic(String code) {
         return DifyImportDiagnostic.MODEL_MAPPING_MISSING.equals(code)

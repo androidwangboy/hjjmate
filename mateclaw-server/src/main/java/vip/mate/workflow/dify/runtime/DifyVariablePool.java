@@ -14,11 +14,15 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+// 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：运行详情入参按节点隔离，需记录本次运行实际读取的 selector；代码来源：AI生成
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Dify 变量池。与 Pebble 子集完全独立，语法为 Dify 原生 {@code {{#node.var#}}}。
@@ -39,9 +43,61 @@ public class DifyVariablePool {
 
     private final ObjectMapper objectMapper;
     private final Map<String, Map<String, DifyVariable>> variables = new LinkedHashMap<>();
+    // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：按线程记录单个节点执行期间实际读取的两级 selector，供运行详情仅展示本节点入参；代码来源：AI生成
+    private final ThreadLocal<Set<String>> inputCapture = new ThreadLocal<>();
 
     public DifyVariablePool(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+    }
+
+    // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：节点执行前开启入参采集，执行期间记录 get/getByPrefix 命中的 selector；代码来源：AI生成
+    public void beginInputCapture() {
+        inputCapture.set(ConcurrentHashMap.newKeySet());
+    }
+
+    // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：节点执行后结束入参采集并返回实际读取的 selector 集合；代码来源：AI生成
+    public Set<String> endInputCapture() {
+        Set<String> captured = inputCapture.get();
+        inputCapture.remove();
+        return captured == null ? Set.of() : captured;
+    }
+
+    // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：记录一次变量读取，仅取前两级 selector 作为变量唯一键；代码来源：AI生成
+    private void recordRead(List<String> selector) {
+        Set<String> captured = inputCapture.get();
+        if (captured == null || selector == null || selector.size() < 2) {
+            return;
+        }
+        captured.add(selector.get(0) + "." + selector.get(1));
+    }
+
+    // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：按实际读取的 selector 过滤全量快照，仅保留本节点入参并沿用 secret 遮蔽；代码来源：AI生成
+    public ObjectNode filterSnapshot(JsonNode full, Set<String> selectors) {
+        ObjectNode root = objectMapper.createObjectNode();
+        if (full == null || !full.isObject() || selectors == null || selectors.isEmpty()) {
+            return root;
+        }
+        Iterator<Map.Entry<String, JsonNode>> groups = full.fields();
+        while (groups.hasNext()) {
+            Map.Entry<String, JsonNode> groupEntry = groups.next();
+            JsonNode groupValue = groupEntry.getValue();
+            if (!groupValue.isObject()) {
+                continue;
+            }
+            ObjectNode groupNode = null;
+            Iterator<Map.Entry<String, JsonNode>> vars = groupValue.fields();
+            while (vars.hasNext()) {
+                Map.Entry<String, JsonNode> varEntry = vars.next();
+                if (!selectors.contains(groupEntry.getKey() + "." + varEntry.getKey())) {
+                    continue;
+                }
+                if (groupNode == null) {
+                    groupNode = root.putObject(groupEntry.getKey());
+                }
+                groupNode.set(varEntry.getKey(), varEntry.getValue().deepCopy());
+            }
+        }
+        return root;
     }
 
     /** 新增变量：selector 必须恰好两级 [node_id, name]，与 Dify add() 一致。 */
@@ -157,6 +213,8 @@ public class DifyVariablePool {
 
     /** 读取变量；支持 selector 后续路径访问对象字段与数组下标。未找到返回 null。 */
     public DifySegment get(List<String> selector) {
+        // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：入参采集开启时记录本次读取的变量，用于仅展示节点自身入参；代码来源：AI生成
+        recordRead(selector);
         if (selector == null || selector.size() < 2) {
             return null;
         }
@@ -216,6 +274,8 @@ public class DifyVariablePool {
         if (nodeMap == null) {
             return result;
         }
+        // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：整组读取同样纳入入参采集，避免 start/iteration 节点丢失入参；代码来源：AI生成
+        nodeMap.keySet().forEach(name -> recordRead(List.of(prefix, name)));
         nodeMap.forEach((key, value) -> result.put(key, value.segment().value().deepCopy()));
         return result;
     }

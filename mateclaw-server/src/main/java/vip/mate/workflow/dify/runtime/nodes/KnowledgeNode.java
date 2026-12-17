@@ -52,26 +52,25 @@ public class KnowledgeNode implements DifyNode {
             return DifyNodeResult.failed("知识检索节点缺少知识库", "MissingDataset");
         }
         String query = resolveQuery(context);
-        if (query == null || query.isBlank()) {
-            return DifyNodeResult.failed("知识检索节点缺少查询变量", "MissingQuery");
-        }
+        // 修改人:祝奔；时间：2026-12-17T05:59:47.493Z；修改原因/内容：入参查询词为空时不再报 MissingQuery，跳过检索直接返回成功空结果；代码来源：AI生成
+        DifyKnowledgeRetrievalPort.RetrievalResult retrieval = null;
+        if (query != null && !query.isBlank()) {
+            // single 对应单路检索（语义），multiple 对应多路检索（混合）。
+            String mode = "single".equalsIgnoreCase(context.nodeData().path("retrieval_mode").asText("multiple"))
+                    ? "semantic" : "hybrid";
+            JsonNode config = context.nodeData().path("multiple_retrieval_config");
+            int topK = config.path("top_k").asInt(DEFAULT_TOP_K);
+            if (topK < 1) topK = DEFAULT_TOP_K;
+            double threshold = config.hasNonNull("score_threshold") ? config.path("score_threshold").asDouble(0d) : 0d;
+            threshold = Math.max(0d, Math.min(1d, threshold));
 
-        // single 对应单路检索（语义），multiple 对应多路检索（混合）。
-        String mode = "single".equalsIgnoreCase(context.nodeData().path("retrieval_mode").asText("multiple"))
-                ? "semantic" : "hybrid";
-        JsonNode config = context.nodeData().path("multiple_retrieval_config");
-        int topK = config.path("top_k").asInt(DEFAULT_TOP_K);
-        if (topK < 1) topK = DEFAULT_TOP_K;
-        double threshold = config.hasNonNull("score_threshold") ? config.path("score_threshold").asDouble(0d) : 0d;
-        threshold = Math.max(0d, Math.min(1d, threshold));
-
-        DifyKnowledgeRetrievalPort.RetrievalResult retrieval;
-        try {
-            retrieval = retrievalPort.retrieve(new DifyKnowledgeRetrievalPort.RetrievalRequest(
-                    query, datasetRefs, mode, topK, threshold, context.workspaceId()));
-        } catch (Exception e) {
-            log.error("知识检索 节点调用失败", e);
-            return DifyNodeResult.failed("知识检索失败: " + e.getMessage(), "KnowledgeRetrievalFailed");
+            try {
+                retrieval = retrievalPort.retrieve(new DifyKnowledgeRetrievalPort.RetrievalRequest(
+                        query, datasetRefs, mode, topK, threshold, context.workspaceId()));
+            } catch (Exception e) {
+                log.error("知识检索 节点调用失败", e);
+                return DifyNodeResult.failed("知识检索失败: " + e.getMessage(), "KnowledgeRetrievalFailed");
+            }
         }
 
         List<Map<String, Object>> rows = retrieval == null || retrieval.records() == null

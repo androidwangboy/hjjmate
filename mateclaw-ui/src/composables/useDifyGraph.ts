@@ -495,7 +495,19 @@ export function nodeOutputKeys(node: DifyRawNode): string[] {
   const addAll = (keys: string[]) => keys.forEach((key) => fields.add(key))
   switch (type) {
     case 'answer': addAll(['answer', 'files']); break
-    case 'llm': addAll(['text']); break
+    // 修改人:祝奔；时间：2026-12-17T06:24:10.890Z；修改原因/内容：LLM 开启结构化输出时把 schema 字段名并入输出键，供下游节点输入变量选择器检索；代码来源：AI生成
+    case 'llm':
+      addAll(['text'])
+      if (data.structured_output_enabled === true && data.structured_output && typeof data.structured_output === 'object' && !Array.isArray(data.structured_output)) {
+        const structured = data.structured_output as Record<string, any>
+        // Dify DSL 的 structured_output 可能是 { schema: { properties: {...} } }，也可能是字段平铺的对象。
+        const nested = structured.schema?.properties
+        const source = nested && typeof nested === 'object' ? nested : structured
+        Object.keys(source).forEach((key) => {
+          if (key !== 'enabled' && key !== 'schema' && key !== 'properties' && key !== 'type') fields.add(key)
+        })
+      }
+      break
     case 'agent':
       addAll(['text', 'answer', 'thinking'])
       if (data.output_format === 'json') fields.add('json')

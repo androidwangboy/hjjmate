@@ -254,7 +254,8 @@
               <div v-if="!diagnostics.length" class="diag-empty">{{ t('difyWorkflow.noDiagnostics') }}</div>
               <div v-for="(diag, i) in diagnostics" :key="i" class="diag-row" :class="diag.severity.toLowerCase()">
                 <span class="diag-code">[{{ diag.code }}]</span>
-                <span v-if="diag.nodeId" class="diag-node">{{ diag.nodeId }}</span>
+                <!-- 修改人:祝奔；时间：2026-12-17T04:46:41.455Z；修改原因/内容：诊断列表优先展示节点标题，缺失时回退节点 id；代码来源：AI生成 -->
+                <span v-if="diag.nodeTitle || diag.nodeId" class="diag-node">{{ diag.nodeTitle || diag.nodeId }}</span>
                 <span class="diag-msg">{{ diag.message }}</span>
               </div>
             </div>
@@ -1313,6 +1314,13 @@ interface DebugMessageMeta {
   executions: DifyNodeExecution[]
 }
 const debugInputs = ref<Record<string, any>>({})
+// 修改人:祝奔；时间：2026-12-17T04:59:18.895Z；修改原因/内容：按工作流缓存调试录入参数，便于修改节点后再次调试时复用上次输入；代码来源：AI生成
+const debugInputsByWorkflow = ref<Record<string, Record<string, any>>>({})
+// 修改人:祝奔；时间：2026-12-17T04:59:18.895Z；修改原因/内容：调试参数变化时实时按工作流缓存，无论是否发送均保留用户录入值；代码来源：AI生成
+watch(debugInputs, (value) => {
+  if (!selected.value) return
+  debugInputsByWorkflow.value[String(selected.value.id)] = { ...value }
+}, { deep: true })
 // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：消息支持流式思考过程，并保留当前 SSE 连接以便抽屉关闭时断开；代码来源：AI生成
 interface DebugMessage {
   role: 'user' | 'assistant'
@@ -2957,11 +2965,31 @@ function closeDebugDrawer() {
 
 watch(debugOpen, (open) => {
   if (!open) {
+    // 修改人:祝奔；时间：2026-12-17T05:51:56.921Z；修改原因/内容：点击遮罩等关闭抽屉时若仍停留在运行详情，切回来源视图以解除画布只读，避免节点无法点击打开属性面板；代码来源：AI生成
+    if (drawerMode.value === 'detail') {
+      drawerMode.value = detailReturnMode.value
+    }
     // 修改人:祝奔；时间：2026-12-16T01:46:21.352Z；修改原因/内容：抽屉关闭时若还停留在运行详情，先还原画布再断开调试连接；代码来源：AI生成
     leaveDetailCanvas()
     disconnectDebugStream()
   }
 })
+
+// 修改人:祝奔；时间：2026-12-17T04:59:18.895Z；修改原因/内容：构建调试输入时优先沿用上次录入值，仅新增变量取默认值、已删除变量丢弃；代码来源：AI生成
+function buildDebugInputs(): Record<string, any> {
+  const cached = selected.value
+    ? (debugInputsByWorkflow.value[String(selected.value.id)] ?? {})
+    : {}
+  const inputs: Record<string, any> = {}
+  debugVariables.value.forEach((v) => {
+    const name = String(v.variable ?? '')
+    if (!name) return
+    inputs[name] = Object.prototype.hasOwnProperty.call(cached, name)
+      ? cached[name]
+      : v.default ?? ''
+  })
+  return inputs
+}
 
 async function openDebug() {
   if (!selected.value || busy.value) return
@@ -2979,13 +3007,9 @@ async function openDebug() {
       return
     }
 
-    const inputs: Record<string, any> = {}
-    debugVariables.value.forEach((v) => {
-      const name = String(v.variable ?? '')
-      if (name) inputs[name] = v.default ?? ''
-    })
+    // 修改人:祝奔；时间：2026-12-17T04:59:18.895Z；修改原因/内容：重新打开调试抽屉时复用上次录入参数，仅新增变量取默认值；代码来源：AI生成
+    debugInputs.value = buildDebugInputs()
     // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：重新打开调试抽屉时回到对话视图；代码来源：AI生成
-    debugInputs.value = inputs
     debugMessages.value = []
     drawerMode.value = 'chat'
     detailData.value = null

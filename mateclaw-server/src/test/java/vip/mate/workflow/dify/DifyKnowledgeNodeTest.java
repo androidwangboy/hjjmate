@@ -88,12 +88,19 @@ class DifyKnowledgeNodeTest {
         assertEquals("MissingDataset", result.errorType());
     }
 
+    // 修改人:祝奔；时间：2026-12-17T05:59:47.493Z；修改原因/内容：入参查询词为空改为成功返回空结果，同步更新测试断言；代码来源：AI生成
     @Test
-    void failsWhenQueryVariableMissing() throws Exception {
-        DifyNodeResult result = run(new KnowledgeNode(request -> records()),
-                "{\"dataset_ids\":[\"7\"]}");
-        assertEquals(DifyNodeResult.Status.FAILED, result.status());
-        assertEquals("MissingQuery", result.errorType());
+    void succeedsWithEmptyResultWhenQueryVariableMissing() throws Exception {
+        AtomicReference<DifyKnowledgeRetrievalPort.RetrievalRequest> captured = new AtomicReference<>();
+        DifyNodeResult result = run(new KnowledgeNode(request -> {
+            captured.set(request);
+            return records();
+        }), "{\"dataset_ids\":[\"7\"]}");
+        assertEquals(DifyNodeResult.Status.SUCCEEDED, result.status());
+        assertNull(captured.get(), "查询词为空时不应调用检索端口");
+        assertEquals(0, result.outputs().path("count").asInt());
+        assertEquals("", result.outputs().path("text").asText());
+        assertEquals(0, result.outputs().path("result").size());
     }
 
     private DifyNodeResult run(DifyNode node, String dataJson) throws Exception {
