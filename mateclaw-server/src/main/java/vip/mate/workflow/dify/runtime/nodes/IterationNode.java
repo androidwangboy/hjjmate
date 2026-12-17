@@ -25,6 +25,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+// 修改人:祝奔；时间：2026-12-17T10:04:04.290Z；修改原因/内容：R3 为迭代 future.get 引入超时与 TimeUnit；代码来源：AI生成
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 // 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：迭代支持按配置并行执行，更新类说明；代码来源：AI生成
 /** iteration 容器节点：每项创建独立变量池副本，从 start_node_id 进入子图执行；支持按配置串行或有界并行。 */
@@ -79,15 +82,26 @@ public class IterationNode implements DifyNode {
 
         // 修改人:祝奔；时间：2026-12-14T07:24:37.246Z；修改原因/内容：按 is_parallel/parallel_nums 有界并发执行迭代项，并按 index 保序聚合输出与轨迹；代码来源：AI生成
         int itemCount = iterator.value().size();
+        // 修改人:祝奔；时间：2026-12-17T10:04:04.290Z；修改原因/内容：R3 迭代条目硬上限——超大数组直接拒绝，避免提交百万任务及逐项深拷贝整池/新建引擎打爆资源；代码来源：AI生成
+        int maxItems = config.maxIterationItems();
+        if (itemCount > maxItems) {
+            return DifyNodeResult.failed("迭代条目数 " + itemCount + " 超过上限 " + maxItems, "IterationLimitExceeded");
+        }
         boolean parallel = context.nodeData().path("is_parallel").asBoolean(false);
         int requestedNums = context.nodeData().path("parallel_nums").asInt(1);
         int parallelNums = Math.max(1, Math.min(requestedNums, Math.min(itemCount, MAX_PARALLEL_ITEMS)));
         ExecutorService pool = parallel && itemCount > 1 ? Executors.newFixedThreadPool(parallelNums) : null;
         List<Future<ItemOutcome>> futures = new ArrayList<>();
+        // 修改人:祝奔；时间：2026-12-17T10:04:04.290Z；修改原因/内容：R3 整次迭代设墙钟截止时间，单项 future.get 按剩余预算等待，避免子图卡住导致永久挂起；代码来源：AI生成
+        long iterationDeadline = System.currentTimeMillis() + config.iterationTimeoutMs();
         try {
             int index = 0;
             for (JsonNode item : iterator.value()) {
                 final int itemIndex = index++;
+                // 修改人:祝奔；时间：2026-12-17T10:04:04.290Z；修改原因/内容：串行路径逐项执行前检查截止时间，避免卡死子图在提交阶段无限阻塞；代码来源：AI生成
+                if (pool == null && System.currentTimeMillis() >= iterationDeadline) {
+                    return DifyNodeResult.failed("迭代执行超时 " + config.iterationTimeoutMs() + "ms", "IterationTimeout");
+                }
                 if (pool == null) {
                     futures.add(CompletableFuture.completedFuture(executeItem(item, itemIndex, iterationId,
                             childGraph, context.variablePool(), context.nodeData(), context.runId(),
@@ -101,11 +115,21 @@ public class IterationNode implements DifyNode {
             for (Future<ItemOutcome> future : futures) {
                 ItemOutcome outcome;
                 try {
-                    outcome = future.get();
+                    long remaining = iterationDeadline - System.currentTimeMillis();
+                    if (remaining <= 0) {
+                        futures.forEach(f -> f.cancel(true));
+                        return DifyNodeResult.failed("迭代执行超时 " + config.iterationTimeoutMs() + "ms", "IterationTimeout");
+                    }
+                    outcome = future.get(remaining, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException e) {
+                    futures.forEach(f -> f.cancel(true));
+                    return DifyNodeResult.failed("迭代项执行超时 " + config.iterationTimeoutMs() + "ms", "IterationTimeout");
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                    futures.forEach(f -> f.cancel(true));
                     return DifyNodeResult.failed("迭代执行被中断", "IterationInterrupted");
                 } catch (ExecutionException e) {
+                    futures.forEach(f -> f.cancel(true));
                     Throwable cause = e.getCause() == null ? e : e.getCause();
                     return DifyNodeResult.failed("迭代项执行异常: " + cause.getMessage(), "IterationException");
                 }

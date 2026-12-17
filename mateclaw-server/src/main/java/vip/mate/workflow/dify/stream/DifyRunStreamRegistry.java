@@ -35,6 +35,9 @@ public class DifyRunStreamRegistry {
     private static final long DONE_RETENTION_MS = 5 * 60 * 1000L;
     private static final long HEARTBEAT_INTERVAL_MS = 15_000L;
     private static final int MAX_BUFFER_SIZE = 20_000;
+    // 修改人:祝奔；时间：2026-12-17T10:32:18.305Z；修改原因/内容：C4 新增运行中僵尸态空闲回收阈值，异常未 complete 的运行态超时后释放 buffer 并停止心跳；代码来源：AI生成
+    // 取 45 分钟，大于 DifyGraphConfig 的 30 分钟墙钟上限，确保正常运行的节点不会被误判为僵尸。
+    private static final long ACTIVE_IDLE_TTL_MS = 45 * 60 * 1000L;
 
     private final ObjectMapper objectMapper;
     private final ConcurrentHashMap<Long, RunState> runs = new ConcurrentHashMap<>();
@@ -67,11 +70,14 @@ public class DifyRunStreamRegistry {
         private final Sinks.Empty<Void> stopSink = Sinks.empty();
         private volatile boolean done;
         private volatile long doneAt;
+        // 修改人:祝奔；时间：2026-12-17T10:32:18.305Z；修改原因/内容：C4 记录最后活动时间，用于识别异常未 complete 的僵尸运行态；代码来源：AI生成
+        private volatile long lastActivityAt;
 
         private RunState(long runId, long workflowId, String mode) {
             this.runId = runId;
             this.workflowId = workflowId;
             this.mode = mode;
+            this.lastActivityAt = System.currentTimeMillis();
         }
     }
 
@@ -140,6 +146,10 @@ public class DifyRunStreamRegistry {
     }
 
     private void broadcast(RunState state, String eventName, String json, boolean control) {
+        // 修改人:祝奔；时间：2026-12-17T10:32:18.305Z；修改原因/内容：C4 业务事件刷新活动时间；心跳(control)不计入，避免僵尸态靠心跳自我续命；代码来源：AI生成
+        if (!control) {
+            state.lastActivityAt = System.currentTimeMillis();
+        }
         long eventId = 0L;
         List<SseEmitter> targets;
         synchronized (state.lock) {
@@ -295,24 +305,54 @@ public class DifyRunStreamRegistry {
     }
 
     private void heartbeatAll() {
+        long now = System.currentTimeMillis();
         for (RunState state : runs.values()) {
             if (state.done) {
+                continue;
+            }
+            // 修改人:祝奔；时间：2026-12-17T10:32:18.305Z；修改原因/内容：C4 僵尸态停止心跳广播，避免长期空转与无意义事件风暴；代码来源：AI生成
+            if (now - state.lastActivityAt > ACTIVE_IDLE_TTL_MS) {
                 continue;
             }
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("runId", state.runId);
             payload.put("workflowId", state.workflowId);
             payload.put("mode", state.mode);
-            payload.put("timestamp", System.currentTimeMillis());
+            payload.put("timestamp", now);
             broadcast(state, DifyStreamEventNames.HEARTBEAT, toJson(payload), true);
         }
     }
 
+    // 修改人:祝奔；时间：2026-12-17T10:32:18.305Z；修改原因/内容：C4 cleanup 同时回收异常未 complete 的僵尸运行态，释放 buffer/emitters 并发射停止信号；代码来源：AI生成
     private void cleanup() {
         long now = System.currentTimeMillis();
         runs.forEach((runId, state) -> {
-            if (state.done && now - state.doneAt > DONE_RETENTION_MS) {
-                runs.remove(runId, state);
+            boolean expiredDone = state.done && now - state.doneAt > DONE_RETENTION_MS;
+            boolean zombieActive = !state.done && now - state.lastActivityAt > ACTIVE_IDLE_TTL_MS;
+            if (expiredDone || zombieActive) {
+                if (runs.remove(runId, state)) {
+                    // 僵尸态可能仍有正在运行的订阅，发射停止信号并释放缓冲/连接，避免资源泄漏。
+                    if (zombieActive) {
+                        try {
+                            state.stopSink.tryEmitEmpty();
+                        } catch (Exception ignored) {
+                            // 停止信号可能已发射，忽略
+                        }
+                    }
+                    List<SseEmitter> targets;
+                    synchronized (state.lock) {
+                        targets = new ArrayList<>(state.emitters);
+                        state.emitters.clear();
+                        state.buffer.clear();
+                    }
+                    for (SseEmitter emitter : targets) {
+                        try {
+                            emitter.complete();
+                        } catch (Exception ignored) {
+                            // 已关闭连接忽略
+                        }
+                    }
+                }
             }
         });
     }

@@ -14,10 +14,13 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import vip.mate.llm.chatmodel.ProviderChatModelFactory;
 import vip.mate.llm.model.ModelConfigEntity;
 import vip.mate.llm.service.ModelConfigService;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -26,13 +29,21 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class DefaultDifyLlmPort implements DifyLlmPort {
 
+    // 修改人:祝奔；时间：2026-12-17T09:48:54.684Z；修改原因/内容：同步 chat 增加超时常量，与流式/专家调用的 10 分钟上限保持一致；代码来源：AI生成
+    private static final Duration SYNC_CHAT_TIMEOUT = Duration.ofMinutes(10);
+
     private final ProviderChatModelFactory chatModelFactory;
     private final ModelConfigService modelConfigService;
 
     @Override
     public String chat(String providerId, Long modelId, List<ChatMessage> messages, Map<String, Object> params) {
         ChatModel chatModel = chatModel(modelId);
-        ChatResponse response = chatModel.call(prompt(messages));
+        Prompt prompt = prompt(messages);
+        // 修改人:祝奔；时间：2026-12-17T09:48:54.684Z；修改原因/内容：同步补全改用 boundedElastic + Reactor timeout 兜底，模型无响应时不再永久阻塞工作流工作线程；代码来源：AI生成
+        ChatResponse response = Mono.fromCallable(() -> chatModel.call(prompt))
+                .subscribeOn(Schedulers.boundedElastic())
+                .timeout(SYNC_CHAT_TIMEOUT)
+                .block();
         if (response == null || response.getResult() == null
                 || response.getResult().getOutput() == null) {
             throw new IllegalStateException("模型未返回有效结果");

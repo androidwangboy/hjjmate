@@ -14,15 +14,20 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：引入节点事件回调，在图执行边界广播节点状态；代码来源：AI生成
 import vip.mate.workflow.dify.stream.DifyNodeEventSink;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 精简版 Dify 图执行器。节点按波次并行调度；同一波次全部完成后统一处理边状态，
@@ -186,6 +191,8 @@ public class DifyGraphEngine {
         String abortMessage = null;
         String failedNodeId = null;
         int steps = 0;
+        // 修改人:祝奔；时间：2026-12-17T10:04:04.290Z；修改原因/内容：R4 端到端墙钟超时——以运行起点加配置上限作为绝对截止时间，波次边界与 future 等待均按剩余预算阻断；代码来源：AI生成
+        long deadline = System.currentTimeMillis() + config.maxRunWallClockMs();
         // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：断点恢复时 processed/边状态已还原，仍按 startNodeId 重新调度暂停节点；代码来源：AI生成
         try {
             if (startNodeId != null && !startNodeId.isBlank()) {
@@ -207,6 +214,11 @@ public class DifyGraphEngine {
                     abortMessage = "超过最大调度步数 " + config.maxSteps();
                     break;
                 }
+                // 修改人:祝奔；时间：2026-12-17T10:04:04.290Z；修改原因/内容：波次边界检查墙钟截止时间，超时直接落 FAILED 终态；代码来源：AI生成
+                if (System.currentTimeMillis() >= deadline) {
+                    abortMessage = "超过工作流墙钟超时 " + config.maxRunWallClockMs() + "ms";
+                    break;
+                }
                 List<String> wave = new ArrayList<>(ready);
                 ready.clear();
 
@@ -214,29 +226,71 @@ public class DifyGraphEngine {
                         .map(id -> CompletableFuture.supplyAsync(() -> executeOne(id), executor))
                         .toList();
 
-                boolean aborted = false;
+                // 修改人:祝奔；时间：2026-12-17T09:55:48.060Z；修改原因/内容：C1 消除并发写窗口——阶段一仅 join 全部工作线程、不写变量池，阶段二待整波结束后主线程再统一写输出与推进边；代码来源：AI生成
+                List<Outcome> outcomes = new ArrayList<>(wave.size());
+                boolean joinFailed = false;
+                // 修改人:祝奔；时间：2026-12-17T10:04:04.290Z；修改原因/内容：以剩余墙钟预算为 get 超时，避免单个慢节点/卡死节点让整轮等待无限期挂起；代码来源：AI生成
+                for (CompletableFuture<Outcome> future : futures) {
+                    long remaining = deadline - System.currentTimeMillis();
+                    if (remaining <= 0) {
+                        if (!joinFailed) {
+                            abortMessage = "超过工作流墙钟超时 " + config.maxRunWallClockMs() + "ms";
+                        }
+                        joinFailed = true;
+                        continue;
+                    }
+                    try {
+                        outcomes.add(future.get(remaining, TimeUnit.MILLISECONDS));
+                    } catch (TimeoutException e) {
+                        if (!joinFailed) {
+                            abortMessage = "超过工作流墙钟超时 " + config.maxRunWallClockMs() + "ms";
+                        }
+                        joinFailed = true;
+                    } catch (Exception e) {
+                        // 极端情况下节点仍抛出未捕获异常（如 Error 包装），兜底为整体失败；继续 get 其余线程确保全部结束
+                        if (!joinFailed) {
+                            abortMessage = "节点执行异常: " + describe(e);
+                        }
+                        joinFailed = true;
+                    }
+                }
+
+                boolean aborted = joinFailed;
                 // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：节点 PAUSED 时不写输出、不推进边，记录暂停节点并终止本轮调度；代码来源：AI生成
                 boolean paused = false;
-                for (CompletableFuture<Outcome> future : futures) {
-                    Outcome outcome = future.join();
-                    records.add(outcome.record());
-                    records.addAll(outcome.result().childRecords());
-                    if (outcome.abort()) {
-                        abortMessage = outcome.errorMessage();
-                        failedNodeId = outcome.record().nodeId();
-                        aborted = true;
-                        continue;
+                // 修改人:祝奔；时间：2026-12-17T09:48:54.684Z；修改原因/内容：为整轮调度加统一异常兜底，任一节点异常或边推进异常都落 FAILED 终态，避免运行悬挂；代码来源：AI生成
+                try {
+                    for (Outcome outcome : outcomes) {
+                        records.add(outcome.record());
+                        records.addAll(outcome.result().childRecords());
+                        if (outcome.abort()) {
+                            abortMessage = outcome.errorMessage();
+                            failedNodeId = outcome.record().nodeId();
+                            aborted = true;
+                            continue;
+                        }
+                        // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：暂停节点保留在 ready 之外且不计入 processed，供断点重调度；代码来源：AI生成
+                        if (outcome.result().status() == DifyNodeResult.Status.PAUSED) {
+                            pausedNodeId = outcome.node().id();
+                            pauseRequest = outcome.result().pauseRequest();
+                            paused = true;
+                            continue;
+                        }
+                        processed.add(outcome.node().id());
+                        writeOutputs(outcome.node(), outcome.result());
+                        try {
+                            processEdges(outcome.node(), outcome.result());
+                        } catch (Exception e) {
+                            // 分支节点未选 handle 等异常不应使整个运行悬挂，转为失败终态
+                            abortMessage = "节点 " + outcome.node().id() + " 边推进异常: " + describe(e);
+                            failedNodeId = outcome.node().id();
+                            aborted = true;
+                        }
                     }
-                    // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：暂停节点保留在 ready 之外且不计入 processed，供断点重调度；代码来源：AI生成
-                    if (outcome.result().status() == DifyNodeResult.Status.PAUSED) {
-                        pausedNodeId = outcome.node().id();
-                        pauseRequest = outcome.result().pauseRequest();
-                        paused = true;
-                        continue;
-                    }
-                    processed.add(outcome.node().id());
-                    writeOutputs(outcome.node(), outcome.result());
-                    processEdges(outcome.node(), outcome.result());
+                } catch (Exception e) {
+                    // 兜底：writeOutputs/records 等任何未预期异常都终止运行为失败态
+                    abortMessage = "工作流调度异常: " + describe(e);
+                    aborted = true;
                 }
                 if (aborted || paused) {
                     break;
@@ -310,80 +364,122 @@ public class DifyGraphEngine {
             outgoing.computeIfAbsent(e.source, key -> new ArrayList<>()).add(e);
             incoming.computeIfAbsent(e.target, key -> new ArrayList<>()).add(e);
         }
+        // 修改人:祝奔；时间：2026-12-17T10:04:04.290Z；修改原因/内容：R4 加载期环检测——Kahn 拓扑排序发现环直接拒绝，避免成环被 processed 静默截断产出错误结果；代码来源：AI生成
+        assertAcyclic();
+    }
+
+    /** 迭代式拓扑检测，避免深度递归导致 StackOverflowError。 */
+    private void assertAcyclic() {
+        Map<String, Integer> indegree = new LinkedHashMap<>();
+        for (String id : nodes.keySet()) {
+            indegree.put(id, incoming.getOrDefault(id, List.of()).size());
+        }
+        Deque<String> queue = new ArrayDeque<>();
+        indegree.forEach((id, deg) -> {
+            if (deg == 0) {
+                queue.add(id);
+            }
+        });
+        int visited = 0;
+        while (!queue.isEmpty()) {
+            String id = queue.poll();
+            visited++;
+            for (GEdge edge : outgoing.getOrDefault(id, List.of())) {
+                int left = indegree.getOrDefault(edge.target, 0) - 1;
+                indegree.put(edge.target, left);
+                if (left == 0) {
+                    queue.add(edge.target);
+                }
+            }
+        }
+        if (visited != nodes.size()) {
+            throw new IllegalArgumentException("工作流图存在环，无法执行：可见 " + visited + "/" + nodes.size() + " 个节点");
+        }
     }
 
     private Outcome executeOne(String nodeId) {
         GNode node = nodes.get(nodeId);
         long start = System.currentTimeMillis();
-        DifyNode handler = registry.get(node.type());
-        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：向节点上下文透传事件回调与发起人信息，标题缺省用 nodeId；代码来源：AI生成
+        // 修改人:祝奔；时间：2026-12-17T09:48:54.684Z；修改原因/内容：统一节点异常兜底，先广播节点开始再在 try 内执行，异常路径同样能落 FAILED 终态；代码来源：AI生成
         String title = node.data().path("title").asText(node.id());
-        DifyNodeContext context = new DifyNodeContext(
-                node.id(), node.type(), node.data(), variablePool, runId, conversationId, null,
-                workspaceId, sink, username, baseUrl);
         sink.nodeStart(node.id(), node.type(), title);
-        // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：节点执行前快照变量池作为入参，供调试详情展示；代码来源：AI生成
-        // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：执行前先对全量快照做遮蔽，执行后按本节点实际读取的 selector 过滤作为入参；代码来源：AI生成
-        JsonNode fullSnapshot = variablePool.snapshot();
-        variablePool.beginInputCapture();
-
-        int maxRetries = retryMax(node.data());
+        JsonNode inputs = objectMapper.createObjectNode();
         int retryCount = 0;
-        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：节点执行前再次检查停止信号，协作式中止运行；代码来源：AI生成
-        DifyNodeResult result = sink.isStopRequested()
-                ? DifyNodeResult.failed("运行已中止", "RunStopped")
-                : handler.execute(context);
-        while (result.status() == DifyNodeResult.Status.FAILED && retryCount < maxRetries) {
-            // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：停止后不再重试，避免中止被延迟；代码来源：AI生成
+        try {
+            DifyNode handler = registry.get(node.type());
+            DifyNodeContext context = new DifyNodeContext(
+                    node.id(), node.type(), node.data(), variablePool, runId, conversationId, null,
+                    workspaceId, sink, username, baseUrl);
+            // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：节点执行前快照变量池作为入参，供调试详情展示；代码来源：AI生成
+            // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：执行前先对全量快照做遮蔽，执行后按本节点实际读取的 selector 过滤作为入参；代码来源：AI生成
+            JsonNode fullSnapshot = variablePool.snapshot();
+            variablePool.beginInputCapture();
+            DifyNodeResult result;
+            try {
+                int maxRetries = retryMax(node.data());
+                // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：节点执行前再次检查停止信号，协作式中止运行；代码来源：AI生成
+                result = sink.isStopRequested()
+                        ? DifyNodeResult.failed("运行已中止", "RunStopped")
+                        : handler.execute(context);
+                while (result.status() == DifyNodeResult.Status.FAILED && retryCount < maxRetries) {
+                    // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：停止后不再重试，避免中止被延迟；代码来源：AI生成
+                    if (sink.isStopRequested()) {
+                        break;
+                    }
+                    retryCount++;
+                    // 修改人:祝奔；时间：2026-12-17T10:32:18.305Z；修改原因/内容：重试等待改为按第几次重试的指数退避 + 抖动，避免固定间隔打爆下游与重试风暴同步；代码来源：AI生成
+                    sleep(retryDelayMs(node.data(), retryCount));
+                    result = handler.execute(context);
+                }
+            } finally {
+                // 修改人:祝奔；时间：2026-12-17T09:48:54.684Z；修改原因/内容：异常路径同样结束入参采集，避免 ThreadLocal 残留在线程池线程上污染后续节点；代码来源：AI生成
+                Set<String> captured = variablePool.endInputCapture();
+                inputs = variablePool.filterSnapshot(fullSnapshot, captured);
+            }
+
+            // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：停止信号优先于错误策略，直接落 ABORTED；代码来源：AI生成
             if (sink.isStopRequested()) {
-                break;
+                return abortOutcome(node, DifyNodeResult.failed("运行已中止", "RunStopped"),
+                        "ABORTED", retryCount, start, inputs);
             }
-            retryCount++;
-            sleep(Math.min(retryInterval(node.data()), config.retryIntervalCapMs()));
-            result = handler.execute(context);
-        }
-        // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：结束入参采集，仅保留本节点执行期间读取到的变量；代码来源：AI生成
-        Set<String> captured = variablePool.endInputCapture();
-        JsonNode inputs = variablePool.filterSnapshot(fullSnapshot, captured);
 
-        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：停止信号优先于错误策略，直接落 ABORTED；代码来源：AI生成
-        if (sink.isStopRequested()) {
-            return abortOutcome(node, DifyNodeResult.failed("运行已中止", "RunStopped"),
-                    "ABORTED", retryCount, start, inputs);
-        }
-
-        String status;
-        if (result.status() == DifyNodeResult.Status.FAILED) {
-            String strategy = node.data().path("error_strategy").asText("");
-            if (strategy.isBlank()) {
-                status = "FAILED";
-                return abortOutcome(node, result, status, retryCount, start, inputs);
-            }
-            if ("default-value".equals(strategy)) {
-                result = DifyNodeResult.success(defaultValueOutputs(node.data()));
-                status = "SUCCEEDED";
-            } else if ("fail-branch".equals(strategy)) {
-                ObjectNode outputs = objectMapper.createObjectNode();
-                outputs.put("error_message", result.errorMessage() == null ? "" : result.errorMessage());
-                outputs.put("error_type", result.errorType() == null ? "" : result.errorType());
-                result = DifyNodeResult.success(outputs, "fail-branch");
-                status = "EXCEPTION";
+            String status;
+            if (result.status() == DifyNodeResult.Status.FAILED) {
+                String strategy = node.data().path("error_strategy").asText("");
+                if (strategy.isBlank()) {
+                    status = "FAILED";
+                    return abortOutcome(node, result, status, retryCount, start, inputs);
+                }
+                if ("default-value".equals(strategy)) {
+                    result = DifyNodeResult.success(defaultValueOutputs(node.data()));
+                    status = "SUCCEEDED";
+                } else if ("fail-branch".equals(strategy)) {
+                    ObjectNode outputs = objectMapper.createObjectNode();
+                    outputs.put("error_message", result.errorMessage() == null ? "" : result.errorMessage());
+                    outputs.put("error_type", result.errorType() == null ? "" : result.errorType());
+                    result = DifyNodeResult.success(outputs, "fail-branch");
+                    status = "EXCEPTION";
+                } else {
+                    return abortOutcome(node, result, "FAILED", retryCount, start, inputs);
+                }
+            // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：PAUSED 单独落 WAITING_APPROVAL 节点状态，不进入成功/失败分支；代码来源：AI生成
+            } else if (result.status() == DifyNodeResult.Status.PAUSED) {
+                status = DifyRunStates.WAITING_APPROVAL;
             } else {
-                return abortOutcome(node, result, "FAILED", retryCount, start, inputs);
+                status = result.status() == DifyNodeResult.Status.SKIPPED ? "SKIPPED" : "SUCCEEDED";
             }
-        // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：PAUSED 单独落 WAITING_APPROVAL 节点状态，不进入成功/失败分支；代码来源：AI生成
-        } else if (result.status() == DifyNodeResult.Status.PAUSED) {
-            status = DifyRunStates.WAITING_APPROVAL;
-        } else {
-            status = result.status() == DifyNodeResult.Status.SKIPPED ? "SKIPPED" : "SUCCEEDED";
-        }
 
-        DifyNodeExecutionRecord record = new DifyNodeExecutionRecord(
-                node.id(), node.type(), status, result.outputs(), result.errorMessage(),
-                System.currentTimeMillis() - start, null, retryCount, inputs);
-        // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：节点执行结束时广播 node_complete，供画布即时着色；代码来源：AI生成
-        sink.nodeComplete(node.id(), node.type(), status, record.elapsedMs(), result.errorMessage());
-        return new Outcome(node, result, record, false, null);
+            DifyNodeExecutionRecord record = new DifyNodeExecutionRecord(
+                    node.id(), node.type(), status, result.outputs(), result.errorMessage(),
+                    System.currentTimeMillis() - start, null, retryCount, inputs);
+            // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：节点执行结束时广播 node_complete，供画布即时着色；代码来源：AI生成
+            sink.nodeComplete(node.id(), node.type(), status, record.elapsedMs(), result.errorMessage());
+            return new Outcome(node, result, record, false, null);
+        } catch (Exception e) {
+            // 修改人:祝奔；时间：2026-12-17T09:48:54.684Z；修改原因/内容：节点执行任意异常统一兜底为 FAILED 终态，避免 CompletableFuture 异常完成导致整个运行悬挂；代码来源：AI生成
+            return abortOutcome(node, DifyNodeResult.failed("节点执行异常: " + describe(e), "NodeExecutionException"),
+                    "FAILED", retryCount, start, inputs);
+        }
     }
 
     private Outcome abortOutcome(GNode node, DifyNodeResult result, String status, int retries,
@@ -526,16 +622,32 @@ public class DifyGraphEngine {
         return outputs;
     }
 
-    private static int retryMax(JsonNode data) {
+    // 修改人:祝奔；时间：2026-12-17T10:04:04.290Z；修改原因/内容：R4 重试次数按配置上限截断，避免节点配置超大 max_retries 打爆下游并产生高额费用；代码来源：AI生成
+    private int retryMax(JsonNode data) {
         JsonNode retry = data.path("retry_config");
         if (!retry.path("enabled").asBoolean(false)) {
             return 0;
         }
-        return Math.max(0, retry.path("max_retries").asInt(0));
+        return Math.min(Math.max(0, retry.path("max_retries").asInt(0)), config.maxRetries());
     }
 
     private static long retryInterval(JsonNode data) {
         return Math.max(0, data.path("retry_config").path("retry_interval").asLong(0));
+    }
+
+    // 修改人:祝奔；时间：2026-12-17T10:32:18.305Z；修改原因/内容：指数退避 + 抖动：base * 2^(attempt-1)，带 min/cap 双向收敛与 ±20% 抖动，
+    //   避免固定间隔或零间隔紧邻重试打爆下游，也避免大量运行同时重试形成尖峰；代码来源：AI生成
+    private long retryDelayMs(JsonNode data, int attempt) {
+        long configured = retryInterval(data);
+        long capMs = DifyGraphConfig.DEFAULT_MAX_RETRY_BACKOFF_MS;
+        long base = Math.max(config.minRetryIntervalMs(),
+                config.retryIntervalCapMs() > 0 ? Math.min(configured, config.retryIntervalCapMs()) : configured);
+        int shift = Math.max(0, Math.min(attempt - 1, 10)); // 2^10 封顶，防溢出
+        long exponential = Math.min((long) (base * Math.pow(2, shift)), capMs);
+        // ±20% 抖动：jitter = exponential * random(-0.2, 0.2)
+        double factor = 1.0 + (ThreadLocalRandom.current().nextDouble() - 0.5) * 0.4;
+        long jittered = (long) (exponential * factor);
+        return Math.max(config.minRetryIntervalMs(), Math.min(jittered, capMs));
     }
 
     private void sleep(long millis) {
@@ -547,5 +659,11 @@ public class DifyGraphEngine {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    // 修改人:祝奔；时间：2026-12-17T09:48:54.684Z；修改原因/内容：新增异常描述工具，统一提取消息避免 null 导致错误信息为 "null"；代码来源：AI生成
+    private static String describe(Throwable e) {
+        String message = e.getMessage();
+        return message == null || message.isBlank() ? e.getClass().getSimpleName() : message;
     }
 }

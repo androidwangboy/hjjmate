@@ -42,7 +42,8 @@ public class DifyVariablePool {
     }
 
     private final ObjectMapper objectMapper;
-    private final Map<String, Map<String, DifyVariable>> variables = new LinkedHashMap<>();
+    // 修改人:祝奔；时间：2026-12-17T09:55:48.060Z；修改原因/内容：C1 并发安全——外层与内层 Map 均改用 ConcurrentHashMap，配合 computeIfAbsent 保证并行波次下读写原子且可见；代码来源：AI生成
+    private final Map<String, Map<String, DifyVariable>> variables = new ConcurrentHashMap<>();
     // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：按线程记录单个节点执行期间实际读取的两级 selector，供运行详情仅展示本节点入参；代码来源：AI生成
     private final ThreadLocal<Set<String>> inputCapture = new ThreadLocal<>();
 
@@ -51,7 +52,9 @@ public class DifyVariablePool {
     }
 
     // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：节点执行前开启入参采集，执行期间记录 get/getByPrefix 命中的 selector；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-17T10:32:18.305Z；修改原因/内容：C3 防御性清理——开启采集前先移除可能残留的旧集合，避免异常路径遗漏 endInputCapture 时污染本线程后续节点；代码来源：AI生成
     public void beginInputCapture() {
+        inputCapture.remove();
         inputCapture.set(ConcurrentHashMap.newKeySet());
     }
 
@@ -108,7 +111,7 @@ public class DifyVariablePool {
         JsonNode node = value instanceof JsonNode jsonNode ? jsonNode : objectMapper.valueToTree(value);
         JsonNode stored = node == null ? NullNode.getInstance() : node;
         DifyVariable variable = new DifyVariable(List.copyOf(selector), DifySegment.of(stored));
-        variables.computeIfAbsent(selector.get(0), key -> new LinkedHashMap<>()).put(selector.get(1), variable);
+        variables.computeIfAbsent(selector.get(0), key -> new ConcurrentHashMap<>()).put(selector.get(1), variable);
     }
 
     public void add(String selector, Object value) {
@@ -360,7 +363,7 @@ public class DifyVariablePool {
             throw new IllegalArgumentException("selector 必须恰好包含 [node_id, name] 两级");
         }
         JsonNode stored = value == null ? NullNode.getInstance() : value;
-        variables.computeIfAbsent(selector.get(0), key -> new LinkedHashMap<>())
+        variables.computeIfAbsent(selector.get(0), key -> new ConcurrentHashMap<>())
                 .put(selector.get(1), new DifyVariable(List.copyOf(selector), DifySegment.of(stored, type)));
     }
 
@@ -372,7 +375,7 @@ public class DifyVariablePool {
         DifySegment segment = secret
                 ? DifySegment.of(stored, DifySegmentType.SECRET)
                 : DifySegment.of(stored);
-        variables.computeIfAbsent(selector.get(0), key -> new LinkedHashMap<>())
+        variables.computeIfAbsent(selector.get(0), key -> new ConcurrentHashMap<>())
                 .put(selector.get(1), new DifyVariable(List.copyOf(selector), segment));
     }
 

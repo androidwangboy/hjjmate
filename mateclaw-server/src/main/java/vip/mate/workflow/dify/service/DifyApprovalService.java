@@ -9,6 +9,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -34,8 +36,15 @@ import vip.mate.workflow.runtime.PayloadStore;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+// 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 可靠投递需要并发去重集合与后台扫描；代码来源：AI生成
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+// 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 扫描器需把耗时续跑移出共享单线程调度器；代码来源：AI生成
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Dify 人工审批：待办列表、详情与幂等结算；结算成功后从持久化的引擎断点续跑原运行。 */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class DifyApprovalService {
@@ -56,6 +65,11 @@ public class DifyApprovalService {
     private final vip.mate.workflow.dify.runtime.DifyAgentPort agentPort;
     private final vip.mate.workflow.dify.runtime.DifyKnowledgeRetrievalPort knowledgeRetrievalPort;
     private final vip.mate.workflow.dify.runtime.DifyMcpPort mcpPort;
+
+    // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 续跑中 runId 去重，避免重复 decide/SSE 重入触发同一暂停的并发续跑；代码来源：AI生成
+    private final Set<Long> resumingRunIds = ConcurrentHashMap.newKeySet();
+    // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：扫描器的续跑可能很慢，投递到虚拟线程，避免阻塞全局单线程调度器；代码来源：AI生成
+    private final ExecutorService recoveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     private TransactionTemplate transactionTemplate() {
         return new TransactionTemplate(transactionManager);
@@ -147,8 +161,9 @@ public class DifyApprovalService {
         }
     }
 
-    // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：decide 只做快速结算并返回上下文，续跑拆到 resume；保持原 /decide 同步语义由控制器组合两阶段；代码来源：AI生成
-    /** 快速结算审批：校验 + CAS 落库 + 清空 pauseRef，不执行耗时的图续跑。 */
+    // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 可靠投递改造——CAS 将 PENDING 推进到 RESUMING（中间态）并记录决策，
+    //   保留 run.pauseRef 直到续跑真正落终态；重复请求可重入，崩溃后由扫描器驱动续跑，不再出现"已结算却无从续跑"的悬挂；代码来源：AI生成
+    /** 快速结算审批：校验 + CAS 落库到 RESUMING 中间态，不触碰 pauseRef，不执行耗时的图续跑。 */
     public DifyDecisionContext decide(long workspaceId, String username,
                                       long pauseId, DifyApprovalRequest request) {
         if (request == null || request.decision() == null) {
@@ -159,6 +174,10 @@ public class DifyApprovalService {
         if (decision == null) {
             throw new IllegalArgumentException("decision 必须为 APPROVE 或 REJECT");
         }
+        // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：收紧审批人校验——匿名用户名不得审批；pauseToken 仍按前端现状可选，但一旦提供必须匹配；代码来源：AI生成
+        if (username == null || username.isBlank()) {
+            throw new IllegalStateException("当前用户无权审批该待办");
+        }
         DifyPauseStateEntity pause = requirePause(workspaceId, pauseId);
         if (request.pauseToken() != null && !request.pauseToken().isBlank()
                 && !request.pauseToken().equals(pause.getPauseToken())) {
@@ -167,61 +186,90 @@ public class DifyApprovalService {
         if (!isApprover(pause, username)) {
             throw new IllegalStateException("当前用户无权审批该待办");
         }
+        DifyWorkflowRunEntity run = runMapper.selectById(pause.getRunId());
+        if (run == null) {
+            throw new IllegalStateException("审批对应的运行不存在");
+        }
+
+        // 可重入：运行已不在等待态说明已结算完成，直接返回结算态上下文（resume 会从库里二次确认后 no-op）。
+        if (!DifyRunStates.WAITING_APPROVAL.equals(run.getState())) {
+            return new DifyDecisionContext(workspaceId, run.getId(),
+                    run.getWorkflowId() == null ? 0L : run.getWorkflowId(), pauseId,
+                    username, request.comment(), decision, run, pause, true);
+        }
 
         int affected = pauseMapper.update(new LambdaUpdateWrapper<DifyPauseStateEntity>()
                 .eq(DifyPauseStateEntity::getId, pause.getId())
                 .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_PENDING)
-                .set(DifyPauseStateEntity::getStatus, decision)
+                .set(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_RESUMING)
                 .set(DifyPauseStateEntity::getDecision, decision)
                 .set(DifyPauseStateEntity::getDecidedBy, username)
                 .set(DifyPauseStateEntity::getComment, request.comment())
                 .set(DifyPauseStateEntity::getResumedAt, LocalDateTime.now()));
         if (affected == 0) {
-            // 同一暂停已被处理：返回结算态上下文，resume 直接读当前运行结果，不重复续跑。
-            DifyPauseStateEntity settled = pauseMapper.selectById(pauseId);
-            long runId = settled == null ? pause.getRunId() : settled.getRunId();
-            DifyWorkflowRunEntity settledRun = runMapper.selectById(runId);
-            return new DifyDecisionContext(workspaceId, runId,
-                    settledRun == null ? 0L : settledRun.getWorkflowId(), pauseId,
-                    username, request.comment(), decision, settledRun, settled, true);
+            // 已被另一请求结算或正在续跑：重入读取当前状态，运行仍在等待则允许 resume 再驱动一次（resume 内有去重与终态校验）。
+            DifyPauseStateEntity current = pauseMapper.selectById(pauseId);
+            DifyWorkflowRunEntity currentRun = runMapper.selectById(pause.getRunId());
+            boolean needResume = currentRun != null
+                    && DifyRunStates.WAITING_APPROVAL.equals(currentRun.getState());
+            String effectiveDecision = current == null || current.getDecision() == null
+                    ? decision : current.getDecision();
+            return new DifyDecisionContext(workspaceId, pause.getRunId(),
+                    currentRun == null || currentRun.getWorkflowId() == null ? 0L : currentRun.getWorkflowId(),
+                    pauseId, username, request.comment(), effectiveDecision, currentRun, current, !needResume);
         }
-
-        DifyWorkflowRunEntity run = runMapper.selectById(pause.getRunId());
-        if (run == null) {
-            throw new IllegalStateException("审批对应的运行不存在");
-        }
-        runMapper.update(new LambdaUpdateWrapper<DifyWorkflowRunEntity>()
-                .eq(DifyWorkflowRunEntity::getId, run.getId())
-                .set(DifyWorkflowRunEntity::getPauseRef, null));
 
         return new DifyDecisionContext(workspaceId, run.getId(),
                 run.getWorkflowId() == null ? 0L : run.getWorkflowId(), pauseId,
                 username, request.comment(), decision, run, pause, false);
     }
 
-    // 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：新增后台续跑入口，接受事件 sink 推送节点进度，异常时落运行失败态并抛给调用方发 SSE error；代码来源：AI生成
+    // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 续跑可重入——以数据库当前运行状态为准做幂等判定，并在本 JVM 内按 runId 去重，
+    //   避免重复 decide/SSE 重入并发执行同一断点；续跑终态与 pauseRef 清理在同一事务内完成；代码来源：AI生成
     /** 从审批断点续跑剩余图并落终态；sink 用于把节点执行进度广播给审批端。 */
     public DifyRunExecutionResponse resume(DifyDecisionContext ctx, DifyNodeEventSink sink) {
-        if (ctx.settled() || ctx.run() == null) {
+        if (ctx.run() == null) {
+            return workflowService.getRun(ctx.workspaceId(), ctx.runId());
+        }
+        // 幂等：以库为准，运行已非等待审批态说明已结算/续跑完成，直接返回当前结果。
+        DifyWorkflowRunEntity live = runMapper.selectById(ctx.runId());
+        if (live == null || !DifyRunStates.WAITING_APPROVAL.equals(live.getState())) {
+            return workflowService.getRun(ctx.workspaceId(), ctx.runId());
+        }
+        // 本 JVM 内去重：同一运行的续跑只允许一个线程进入，重复请求读取当前状态即可。
+        if (!resumingRunIds.add(ctx.runId())) {
             return workflowService.getRun(ctx.workspaceId(), ctx.runId());
         }
         try {
+            // 拿锁后二次确认，避免等待期间已被其他路径结算。
+            live = runMapper.selectById(ctx.runId());
+            if (live == null || !DifyRunStates.WAITING_APPROVAL.equals(live.getState())) {
+                return workflowService.getRun(ctx.workspaceId(), ctx.runId());
+            }
             // 修改人:祝奔；时间：2026-12-15T06:12:40.538Z；修改原因/内容：驳回也走引擎断点续跑，让 HumanNode 按 reject handle 执行后续分支并记录节点轨迹；代码来源：AI生成
-            resumeFromPause(ctx.workspaceId(), ctx.run(), ctx.pause(), ctx.username(),
+            resumeFromPause(ctx.workspaceId(), live, ctx.pause(), ctx.username(),
                     ctx.comment(), ctx.decision(), sink);
         } catch (RuntimeException e) {
-            // 续跑失败时把运行落为失败终态，避免停留在 WAITING_APPROVAL 再无后续。
+            // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 续跑失败同样落终态并清 pauseRef，暂停行落 FAILED，
+            //   确保运行不悬挂且扫描器不会无限重试同一个已失败暂停；代码来源：AI生成
             transactionTemplate().executeWithoutResult(status -> {
                 DifyWorkflowRunEntity failed = runMapper.selectById(ctx.runId());
-                if (failed != null) {
+                if (failed != null && DifyRunStates.WAITING_APPROVAL.equals(failed.getState())) {
                     failed.setState(DifyRunStates.FAILED);
                     failed.setErrorMessage(e.getMessage());
                     failed.setPauseRef(null);
                     failed.setCompletedAt(LocalDateTime.now());
                     runMapper.updateById(failed);
                 }
+                pauseMapper.update(new LambdaUpdateWrapper<DifyPauseStateEntity>()
+                        .eq(DifyPauseStateEntity::getId, ctx.pauseId())
+                        .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_RESUMING)
+                        .set(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_FAILED)
+                        .set(DifyPauseStateEntity::getResumedAt, LocalDateTime.now()));
             });
             throw e;
+        } finally {
+            resumingRunIds.remove(ctx.runId());
         }
         return workflowService.getRun(ctx.workspaceId(), ctx.runId());
     }
@@ -315,6 +363,8 @@ public class DifyApprovalService {
         DifyRunResult result = engine.run();
 
         // 断点恢复只落本轮新产生的节点记录，历史记录已持久化。
+        // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 可靠投递的提交点——运行终态、清空 pauseRef、暂停行落终态在同一事务内完成，
+        //   只有续跑真正成功后才销毁断点引用；崩溃在提交前则 pause 仍为 RESUMING，可被扫描器重入；代码来源：AI生成
         transactionTemplate().executeWithoutResult(status -> {
             for (DifyNodeExecutionRecord record : result.nodeExecutions()) {
                 DifyNodeExecutionEntity entity = new DifyNodeExecutionEntity();
@@ -333,7 +383,97 @@ public class DifyApprovalService {
             run.setErrorMessage(result.errorMessage());
             run.setOutputRef(payloadStore.storeJson(workspaceId, result.outputs()));
             run.setCompletedAt(LocalDateTime.now());
+            // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：断点引用仅在续跑落终态时清空，与运行终态同一事务；代码来源：AI生成
+            run.setPauseRef(null);
             runMapper.updateById(run);
+            // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：暂停行从 RESUMING 推进到最终审批态，供收件箱/审计展示；代码来源：AI生成
+            pauseMapper.update(new LambdaUpdateWrapper<DifyPauseStateEntity>()
+                    .eq(DifyPauseStateEntity::getId, pause.getId())
+                    .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_RESUMING)
+                    .set(DifyPauseStateEntity::getStatus, decision)
+                    .set(DifyPauseStateEntity::getResumedAt, LocalDateTime.now()));
         });
+    }
+
+    // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 可靠投递扫描器——崩溃恢复与审批超时统一由后台任务驱动，
+    //   RESUMING 卡住的审批自动重续跑，PENDING 超过 resumeDeadline 的自动驳回；代码来源：AI生成
+    /** 后台扫描：恢复中断的续跑（RESUMING），并对超时未审批自动驳回，避免运行永久悬挂。 */
+    @Scheduled(fixedDelayString = "${mateclaw.dify.approval-scan-ms:30000}", initialDelay = 30000)
+    public void scanStalledApprovals() {
+        // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：扫描仅做轻量查询，耗时续跑投递到虚拟线程，不阻塞共享调度器；代码来源：AI生成
+        recoveryExecutor.execute(() -> {
+            LocalDateTime now = LocalDateTime.now();
+            try {
+                recoverResuming(now);
+                expirePending(now);
+            } catch (RuntimeException e) {
+                log.error("Dify 审批扫描异常: {}", e.getMessage(), e);
+            }
+        });
+    }
+
+    /** 决策已落库但仍停留在 RESUMING 的暂停（进程崩溃发生在续跑提交前）：重入续跑。 */
+    private void recoverResuming(LocalDateTime now) {
+        List<DifyPauseStateEntity> stalled = pauseMapper.selectList(new LambdaQueryWrapper<DifyPauseStateEntity>()
+                .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_RESUMING)
+                .le(DifyPauseStateEntity::getResumedAt, now.minusMinutes(1)));
+        for (DifyPauseStateEntity pause : stalled) {
+            DifyWorkflowRunEntity run = runMapper.selectById(pause.getRunId());
+            if (run == null || !DifyRunStates.WAITING_APPROVAL.equals(run.getState())) {
+                continue;
+            }
+            // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：扫描器使用系统身份重入，决策沿用暂停行已落库的值；代码来源：AI生成
+            String decision = pause.getDecision() == null ? DifyRunStates.PAUSE_APPROVED : pause.getDecision();
+            DifyDecisionContext ctx = new DifyDecisionContext(run.getWorkspaceId() == null ? 0L : run.getWorkspaceId(),
+                    run.getId(), run.getWorkflowId() == null ? 0L : run.getWorkflowId(), pause.getId(),
+                    pause.getDecidedBy() == null ? "system" : pause.getDecidedBy(), pause.getComment(),
+                    decision, run, pause, false);
+            try {
+                resume(ctx, DifyNodeEventSink.NOOP);
+                log.info("Dify 审批续跑恢复成功: pauseId={}, runId={}", pause.getId(), run.getId());
+            } catch (RuntimeException e) {
+                // resume 内部已落失败终态，扫描器不重复处理，记录日志供排查。
+                log.warn("Dify 审批续跑恢复失败: pauseId={}, runId={}, error={}",
+                        pause.getId(), run.getId(), e.getMessage());
+            }
+        }
+    }
+
+    /** 超时未审批：resumeDeadline 已过仍为 PENDING 的暂停，CAS 推进到 RESUMING 后自动驳回并续跑。 */
+    private void expirePending(LocalDateTime now) {
+        List<DifyPauseStateEntity> expired = pauseMapper.selectList(new LambdaQueryWrapper<DifyPauseStateEntity>()
+                .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_PENDING)
+                .isNotNull(DifyPauseStateEntity::getResumeDeadline)
+                .le(DifyPauseStateEntity::getResumeDeadline, now));
+        for (DifyPauseStateEntity pause : expired) {
+            int affected = pauseMapper.update(new LambdaUpdateWrapper<DifyPauseStateEntity>()
+                    .eq(DifyPauseStateEntity::getId, pause.getId())
+                    .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_PENDING)
+                    .set(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_RESUMING)
+                    .set(DifyPauseStateEntity::getDecision, DifyRunStates.PAUSE_REJECTED)
+                    .set(DifyPauseStateEntity::getDecidedBy, "system-timeout")
+                    .set(DifyPauseStateEntity::getComment, "审批超时自动驳回")
+                    .set(DifyPauseStateEntity::getResumedAt, now));
+            if (affected == 0) {
+                continue;
+            }
+            DifyWorkflowRunEntity run = runMapper.selectById(pause.getRunId());
+            if (run == null || !DifyRunStates.WAITING_APPROVAL.equals(run.getState())) {
+                continue;
+            }
+            // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：超时自动驳回后复用同一套可靠续跑链路，让 reject 分支照常执行并落终态；代码来源：AI生成
+            pause.setDecision(DifyRunStates.PAUSE_REJECTED);
+            pause.setStatus(DifyRunStates.PAUSE_RESUMING);
+            DifyDecisionContext ctx = new DifyDecisionContext(run.getWorkspaceId() == null ? 0L : run.getWorkspaceId(),
+                    run.getId(), run.getWorkflowId() == null ? 0L : run.getWorkflowId(), pause.getId(),
+                    "system-timeout", "审批超时自动驳回", DifyRunStates.PAUSE_REJECTED, run, pause, false);
+            try {
+                resume(ctx, DifyNodeEventSink.NOOP);
+                log.info("Dify 审批超时自动驳回: pauseId={}, runId={}", pause.getId(), run.getId());
+            } catch (RuntimeException e) {
+                log.warn("Dify 审批超时续跑失败: pauseId={}, runId={}, error={}",
+                        pause.getId(), run.getId(), e.getMessage());
+            }
+        }
     }
 }

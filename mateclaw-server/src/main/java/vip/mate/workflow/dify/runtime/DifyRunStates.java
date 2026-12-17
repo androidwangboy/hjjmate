@@ -18,9 +18,12 @@ public final class DifyRunStates {
 
     /** 暂停行状态。 */
     public static final String PAUSE_PENDING = "PENDING";
+    // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 新增决策已落库但续跑进行中的中间态与失败态，支撑审批可重入与可靠投递；代码来源：AI生成
+    public static final String PAUSE_RESUMING = "RESUMING";
     public static final String PAUSE_APPROVED = "APPROVED";
     public static final String PAUSE_REJECTED = "REJECTED";
     public static final String PAUSE_CANCELLED = "CANCELLED";
+    public static final String PAUSE_FAILED = "FAILED";
 
     /** 人工审批节点输出分支 handle。 */
     public static final String HANDLE_APPROVE = "approve";
