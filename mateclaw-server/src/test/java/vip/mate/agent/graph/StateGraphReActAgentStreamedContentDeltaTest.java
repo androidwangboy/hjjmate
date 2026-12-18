@@ -189,4 +189,46 @@ class StateGraphReActAgentStreamedContentDeltaTest {
         assertTrue(StateGraphReActAgent.shouldEmitStreamedContent(
                 true, false, "unsupported answer body", "[证据不足] missing source"));
     }
+
+    // 修改人:祝奔；时间：2026-12-16T06:52:13.272Z；修改原因/内容：覆盖权威替换事件：正文被服务端改写时带全文替换信号，未改写/证据不足时不发；代码来源：AI生成
+    @Test
+    @DisplayName("server-rewritten answer carries an authoritative replace event with full text")
+    void finalAnswerDeltas_rewrittenAnswerEmitsReplace() {
+        String answer = "Use the package manager [1].\n\n来源：\n[1] Install Guide - Linux - page 12";
+        List<AgentService.StreamDelta> deltas = new ArrayList<>();
+
+        StateGraphReActAgent.addFinalAnswerDeltas(deltas, answer, false, "normal");
+
+        assertEquals(3, deltas.size(), "broadcast answer + segment_kind + replace");
+        assertEquals(answer, deltas.get(0).content());
+        assertFalse(deltas.get(0).persistenceOnly(), "rewritten answer must still be broadcast/persisted");
+        assertEquals("final_answer_replace", deltas.get(2).eventType());
+        assertEquals(answer, deltas.get(2).eventData().get("text"),
+                "replace must carry full authoritative text, not a diff");
+    }
+
+    @Test
+    @DisplayName("answer already streamed verbatim emits no replace event")
+    void finalAnswerDeltas_unmodifiedAnswerEmitsNoReplace() {
+        List<AgentService.StreamDelta> deltas = new ArrayList<>();
+
+        StateGraphReActAgent.addFinalAnswerDeltas(deltas, "答案正文", true, "normal");
+
+        assertEquals(2, deltas.size());
+        assertTrue(deltas.get(0).persistenceOnly());
+        assertEquals("segment_kind", deltas.get(1).eventType());
+    }
+
+    @Test
+    @DisplayName("evidence-insufficient warning never replaces the rejected body")
+    void finalAnswerDeltas_evidenceWarningEmitsNoReplace() {
+        List<AgentService.StreamDelta> deltas = new ArrayList<>();
+
+        StateGraphReActAgent.addFinalAnswerDeltas(deltas, "[证据不足] missing source", false,
+                "evidence_insufficient");
+
+        assertEquals(2, deltas.size());
+        assertFalse(deltas.get(0).persistenceOnly(), "warning still needs to be broadcast");
+        assertEquals("segment_kind", deltas.get(1).eventType());
+    }
 }

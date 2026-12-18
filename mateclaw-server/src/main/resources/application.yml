@@ -510,6 +510,9 @@ mate:
     image-dir: ./data/wiki-images       # 素材内嵌图片落盘目录（通过 /api/v1/wiki/images 鉴权访问）
     max-scan-files: 500                 # 目录扫描最大文件数
     max-scan-file-size: 52428800        # 扫描时跳过大于此大小的文件（字节，默认 50MB）
+  # 修改人:祝奔；时间：2026-12-09T05:49:57.290Z；修改原因/内容：第12步增加 Dify 兼容工作流灰度开关；代码来源：AI生成
+  dify-workflow:
+    enabled: true                       # 灰度时设为 false 可整体关闭 /api/v1/dify/* 端点
   # Dream v2 feature flags — production defaults after GA validation
   memory:
     # Phase 1: lifecycle mediator wiring

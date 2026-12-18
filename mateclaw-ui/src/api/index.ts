@@ -1,7 +1,11 @@
+// 修改人:祝奔；时间：2026-12-09T03:42:35.598Z；修改原因/内容：第10步增加 Dify 兼容工作流独立 API 客户端；代码来源：AI生成
+
 import axios from 'axios'
 import { handleAuthFailure, updateTokenFromHeader } from '@/utils/auth'
 import { WIKI_UPLOAD_TIMEOUT_MS } from '@/utils/wikiUpload'
 import { withCtx } from '@/utils/appPaths'
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：复用 useStream 实现 Dify 调试运行的 SSE 流式调用；代码来源：AI生成
+import { useStream, type UseStreamReturn } from '@/composables/chat/useStream'
 import type {
   ApprovalGrant,
   ApprovalGrantPage,
@@ -630,6 +634,13 @@ export const channelApi = {
 }
 
 // ==================== MCP Server ====================
+// 修改人:祝奔；时间：2026-12-11T09:27:24.892Z；修改原因/内容：新增 MCP 工具描述类型与工具清单接口，供 Dify MCP 节点选择方法；代码来源：AI生成
+export interface McpToolDescriptor {
+  name: string
+  description?: string
+  inputSchema?: Record<string, any>
+}
+
 export const mcpApi = {
   list: () => http.get('/mcp/servers'),
   get: (id: string | number) => http.get(`/mcp/servers/${id}`),
@@ -639,6 +650,7 @@ export const mcpApi = {
   toggle: (id: string | number, enabled: boolean) =>
     http.put(`/mcp/servers/${id}/toggle?enabled=${enabled}`),
   test: (id: string | number) => http.post(`/mcp/servers/${id}/test`),
+  listTools: (id: string | number) => http.get(`/mcp/servers/${id}/tools`),
   refresh: () => http.post('/mcp/servers/refresh'),
   /** Set the whole server's tool disclosure tier ('core' | 'extension'). */
   setDisclosureTier: (id: string | number, tier: 'core' | 'extension') =>
@@ -661,6 +673,8 @@ export const modelApi = {
   // preferred-provider picker) has to read the choices from here.
   listProviderOptions: () => http.get('/models/options'),
   listEnabled: () => http.get('/models/enabled'),
+  // 已启用 Provider 下的全部模型：{ providerId, modelId, modelName }
+  listActiveModels: () => http.get('/models/active-model'),
   get: (id: string | number) => http.get(`/models/${id}`),
   getDefault: () => http.get('/models/default'),
   create: (data: any) => http.post('/models', data),
@@ -1732,6 +1746,255 @@ export const workflowApi = {
    *  response.data.data carries the WorkflowCompileFailure on a 422. */
   previewCompileDraft: (draftJson: string) =>
     http.post('/workflows/draft/preview-compile', { draftJson }),
+}
+
+// ==================== Dify compatible workflow ====================
+
+// 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：补充 Dify 工作流列表卡片所需的描述与审计字段；代码来源：AI生成
+export interface DifyWorkflowSummary {
+  id: number
+  workspaceId: number
+  name: string
+  description?: string | null
+  mode: string
+  draftJson?: string | null
+  importedDslVersion?: string | null
+  latestRevisionId?: number | null
+  createdBy?: number | null
+  updatedBy?: string | null
+  createTime?: string | null
+  updateTime?: string | null
+  // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：增加草稿与发布状态字段，供列表和编辑器展示未发布修改；代码来源：AI生成
+  status?: string | null
+  dirty?: boolean | number | null
+  publishTime?: string | null
+}
+
+export interface DifyImportDiagnostic {
+  severity: 'ERROR' | 'WARNING'
+  code: string
+  nodeId?: string | null
+  nodeType?: string | null
+  field?: string | null
+  message: string
+  // 修改人:祝奔；时间：2026-12-17T04:46:41.455Z；修改原因/内容：诊断新增节点标题字段，便于列表展示可读名称；代码来源：AI生成
+  nodeTitle?: string | null
+}
+
+export interface DifyCompileResult {
+  graphJson: string
+  appName: string
+  mode: string
+  importedVersion: string
+  normalizedVersion: string
+  diagnostics: DifyImportDiagnostic[]
+}
+
+// 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：定义发布结果与已发布快照类型，支撑草稿/线上版本隔离；代码来源：AI生成
+export interface DifyPublishResult {
+  workflowId: number
+  revision: number
+  publishTime?: string | null
+  publishedBy?: string | number | null
+}
+
+export interface DifyPublishedWorkflow {
+  revision: number
+  graphJson: string
+  publishedBy?: string | number | null
+  publishTime?: string | null
+}
+
+export interface DifyModelMapping {
+  id: number
+  workspaceId: number
+  difyProvider: string
+  difyModel: string
+  providerId: string
+  modelId: string
+  priority: number
+}
+
+// 修改人:祝奔；时间：2026-12-09T09:52:16.338Z；修改原因/内容：增加 Dify 工作流调试运行接口；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：运行响应增加总耗时，并明确节点轨迹类型供调试详情展示；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：Dify 运行/节点雪花 ID 后端 Long→String，前端改用 string 避免精度丢失；代码来源：AI生成
+export interface DifyNodeExecution {
+  id: string
+  runId: string
+  nodeId: string
+  nodeType?: string | null
+  iterationIndex?: number | null
+  status: string
+  inputJson?: string | null
+  outputJson?: string | null
+  errorMessage?: string | null
+  elapsedMs?: number | null
+  createTime?: string | null
+}
+
+export interface DifyRunExecutionResponse {
+  runId: string
+  state: string
+  errorMessage?: string | null
+  failedNodeId?: string | null
+  outputJson?: string | null
+  nodeExecutions?: DifyNodeExecution[]
+  elapsedMs?: number | null
+}
+
+// 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加工作流运行记录摘要类型，供卡片运行记录查询展示；代码来源：AI生成
+export interface DifyWorkflowRunSummary {
+  runId: string
+  runType: string
+  state: string
+  createdBy?: string | null
+  startedAt?: string | null
+  completedAt?: string | null
+  elapsedMs?: number | null
+  mode?: string | null
+  errorMessage?: string | null
+  // 修改人:祝奔；时间：2026-12-15T04:30:00.000Z；修改原因/内容：待审批运行带出审批人；代码来源：AI生成
+  approver?: string | null
+}
+
+// 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录分页结果类型；代码来源：AI生成
+export interface DifyWorkflowRunPage {
+  records: DifyWorkflowRunSummary[]
+  total: number
+  page: number
+  size: number
+}
+
+// 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批待办摘要、详情与分页类型；代码来源：AI生成
+export interface DifyApprovalSummary {
+  pauseId: string
+  runId: string
+  workflowId?: string | null
+  workflowName?: string | null
+  nodeId: string
+  nodeTitle?: string | null
+  approver?: string | null
+  status: string
+  decision?: string | null
+  createdBy?: string | null
+  pausedAt?: string | null
+  resumedAt?: string | null
+}
+
+export interface DifyApprovalDetail extends DifyApprovalSummary {
+  decidedBy?: string | null
+  comment?: string | null
+  materialText?: string | null
+  // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：产物类型 text/json；代码来源：AI生成
+  materialKind?: 'text' | 'json' | string | null
+  runState?: string | null
+}
+
+export interface DifyApprovalPage {
+  records: DifyApprovalSummary[]
+  total: number
+  page: number
+  size: number
+}
+
+// 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：发布版本历史摘要与分页结果类型；代码来源：AI生成
+export interface DifyWorkflowRevisionSummary {
+  revisionId: number
+  revision: number
+  publishTime?: string | null
+  publishedBy?: number | null
+  publishedNote?: string | null
+  current?: boolean | null
+}
+
+export interface DifyWorkflowRevisionPage {
+  records: DifyWorkflowRevisionSummary[]
+  total: number
+  page: number
+  size: number
+}
+
+/** Dify 通道独立于现有 workflowApi；两者不共用表、不改彼此行为。 */
+// 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：增加创建、复制、删除、覆盖导入与元数据更新接口；代码来源：AI生成
+export const difyWorkflowApi = {
+  list: (workspaceId: string | number) =>
+    http.get<DifyWorkflowSummary[]>('/dify/workflows', { params: { workspaceId } }),
+  get: (id: number) => http.get<DifyWorkflowSummary>(`/dify/workflows/${id}`),
+  create: (data: { name: string; description?: string; mode?: string }) =>
+    http.post<DifyWorkflowSummary>('/dify/workflows', data),
+  updateMeta: (id: number, data: { name?: string; description?: string }) =>
+    http.put<DifyWorkflowSummary>(`/dify/workflows/${id}/meta`, data),
+  copy: (id: number, data?: { name?: string; description?: string }) =>
+    http.post<DifyWorkflowSummary>(`/dify/workflows/${id}/copy`, data ?? {}),
+  remove: (id: number) => http.delete(`/dify/workflows/${id}`),
+  importInto: (id: number, yaml: string) =>
+    http.post<DifyWorkflowSummary>(`/dify/workflows/${id}/import`, { yaml }),
+  importDsl: (yaml: string, name?: string) =>
+    http.post<DifyWorkflowSummary>('/dify/workflows/import', { yaml, name }),
+  saveDraft: (id: number, graphJson: string, importedDslVersion?: string) =>
+    http.put<DifyWorkflowSummary>(`/dify/workflows/${id}/draft`, { graphJson, importedDslVersion }),
+  compile: (id: number) => http.post<DifyCompileResult>(`/dify/workflows/${id}/compile`),
+  // 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：新增发布、线上快照与调试运行接口，正式运行仍走 /runs；代码来源：AI生成
+  publish: (id: number, note?: string) =>
+    http.post<DifyPublishResult>(`/dify/workflows/${id}/publish`, { note }),
+  getPublished: (id: number) => http.get<DifyPublishedWorkflow | null>(`/dify/workflows/${id}/published`),
+  run: (id: number, data?: { inputsJson?: string; conversationId?: string }) =>
+    http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/runs`, data ?? {}),
+  debugRun: (id: number, data?: { inputsJson?: string; conversationId?: string }) =>
+    http.post<DifyRunExecutionResponse>(`/dify/workflows/${id}/debug-runs`, data ?? {}),
+  // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：增加流式调试运行与停止信号接口；代码来源：AI生成
+  stopRun: (runId: string) =>
+    http.post<{ runId: string; stopRequested: boolean }>(`/dify/workflows/runs/${runId}/stop`),
+  // 修改人:祝奔；时间：2026-12-14T08:28:58.210Z；修改原因/内容：增加运行记录列表与单条运行详情查询接口；代码来源：AI生成
+  // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录查询支持按开始日期范围过滤；代码来源：AI生成
+  // 修改人:祝奔；时间：2026-12-14T09:08:39.000Z；修改原因/内容：运行记录改为分页查询，默认每页 15 条、最多 100 条；代码来源：AI生成
+  listRuns: (id: number, params?: { runType?: string; startDate?: string; endDate?: string; page?: number; size?: number }) =>
+    http.get<DifyWorkflowRunPage>(`/dify/workflows/${id}/runs`, { params }),
+  getRun: (runId: string) => http.get<DifyRunExecutionResponse>(`/dify/workflows/runs/${runId}`),
+  // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：增加版本历史分页、版本详情图与按版本导出 DSL 接口；代码来源：AI生成
+  listRevisions: (id: number, params?: { page?: number; size?: number }) =>
+    http.get<DifyWorkflowRevisionPage>(`/dify/workflows/${id}/revisions`, { params }),
+  getRevision: (revisionId: number) =>
+    http.get<{ graphJson: string }>(`/dify/workflows/revisions/${revisionId}`),
+  exportRevision: (revisionId: number) =>
+    http.post<string>(`/dify/workflows/revisions/${revisionId}/export`),
+  exportDsl: (id: number) => http.post<string>(`/dify/workflows/${id}/export`),
+  // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批列表、详情与决策接口；代码来源：AI生成
+  listApprovals: (params?: { status?: string; startDate?: string; endDate?: string; page?: number; size?: number }) =>
+    http.get<DifyApprovalPage>('/dify/workflows/approvals', { params }),
+  getApproval: (pauseId: string) =>
+    http.get<DifyApprovalDetail>(`/dify/workflows/approvals/${pauseId}`),
+  decideApproval: (pauseId: string, data: { pauseToken?: string; decision: string; comment?: string }) =>
+    http.post<DifyRunExecutionResponse>(`/dify/workflows/approvals/${pauseId}/decide`, data),
+  listModelMappings: () => http.get<DifyModelMapping[]>('/dify/workflows/model-mappings'),
+  upsertModelMapping: (data: Omit<DifyModelMapping, 'id' | 'workspaceId'>) =>
+    http.post<DifyModelMapping>('/dify/workflows/model-mappings', data),
+}
+
+// 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：创建 Dify 流式调试连接，手动补 X-Workspace-Id（useStream 的 fetch 不走 axios 拦截器）；代码来源：AI生成
+export function createDifyDebugStream(workflowId: number): UseStreamReturn {
+  const headers: Record<string, string> = {}
+  const workspaceId = localStorage.getItem('mc-workspace-id')
+  if (workspaceId) {
+    headers['X-Workspace-Id'] = workspaceId
+  }
+  return useStream({
+    url: withCtx(`/api/v1/dify/workflows/${workflowId}/debug-runs/stream`),
+    headers,
+  })
+}
+
+// 修改人:祝奔；时间：2026-12-16T01:54:17.475Z；修改原因/内容：新增审批决策 SSE 连接，结算即时返回后续跑进度走同一 runId 流；代码来源：AI生成
+export function createDifyApprovalDecideStream(pauseId: string): UseStreamReturn {
+  const headers: Record<string, string> = {}
+  const workspaceId = localStorage.getItem('mc-workspace-id')
+  if (workspaceId) {
+    headers['X-Workspace-Id'] = workspaceId
+  }
+  return useStream({
+    url: withCtx(`/api/v1/dify/workflows/approvals/${pauseId}/decide/stream`),
+    headers,
+  })
 }
 
 export interface GeneratedDraft {

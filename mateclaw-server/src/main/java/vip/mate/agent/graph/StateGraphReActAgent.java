@@ -18,6 +18,7 @@ import vip.mate.agent.delegation.DelegatedUsageAccumulator;
 import vip.mate.agent.GraphEventPublisher;
 import vip.mate.agent.StructuredStreamCapable;
 import vip.mate.agent.context.ConversationWindowManager;
+import vip.mate.agent.graph.state.FinishReason;
 import vip.mate.agent.graph.state.MateClawStateKeys;
 import vip.mate.workspace.conversation.ConversationService;
 
@@ -324,10 +325,9 @@ public class StateGraphReActAgent extends BaseAgent implements StructuredStreamC
                         }
 
                         if (isFinalAnswerTurn && finalAnswerEmitted.compareAndSet(false, true)) {
-                            String answer = extractFinalAnswer(output);
-                            if (answer != null && !answer.isEmpty()) {
-                                addWithKindEvent(deltas, AgentService.StreamDelta.finalAnswer(answer, contentAlreadyStreamed));
-                            }
+                            // 修改人:祝奔；时间：2026-12-16T06:52:13.272Z；修改原因/内容：最终答案发射改用统一入口，附带权威替换信号；代码来源：AI生成
+                            addFinalAnswerDeltas(deltas, extractFinalAnswer(output), contentAlreadyStreamed,
+                                    output.state().<String>value(FINISH_REASON).orElse(""));
                         }
 
                         finalPromptTokens.set(output.state().value(PROMPT_TOKENS, 0));
@@ -524,10 +524,9 @@ public class StateGraphReActAgent extends BaseAgent implements StructuredStreamC
                         }
 
                         if (isFinalAnswerTurn && finalAnswerEmitted.compareAndSet(false, true)) {
-                            String answer = extractFinalAnswer(output);
-                            if (answer != null && !answer.isEmpty()) {
-                                addWithKindEvent(deltas, AgentService.StreamDelta.finalAnswer(answer, contentAlreadyStreamed));
-                            }
+                            // 修改人:祝奔；时间：2026-12-16T06:52:13.272Z；修改原因/内容：最终答案发射改用统一入口，附带权威替换信号；代码来源：AI生成
+                            addFinalAnswerDeltas(deltas, extractFinalAnswer(output), contentAlreadyStreamed,
+                                    output.state().<String>value(FINISH_REASON).orElse(""));
                         }
 
                         // 3. 更新最新累计 token usage
@@ -780,6 +779,36 @@ public class StateGraphReActAgent extends BaseAgent implements StructuredStreamC
         if (delta.kind() != null) {
             deltas.add(AgentService.StreamDelta.event("segment_kind",
                     Map.of("kind", delta.kind().wireName())));
+        }
+    }
+
+    // 修改人:祝奔；时间：2026-12-16T06:52:13.272Z；修改原因/内容：服务端改写来源表格后广播权威全文并追加替换事件，让前端用最终版本覆盖临时流式稿，避免两份回答且来源渲染不一致；代码来源：AI生成
+    /**
+     * Emit the terminal answer, plus an authoritative replace signal when the
+     * body was rewritten server-side (wiki source table appended or normalized).
+     * In that case CONTENT_STREAMED is false by design so the full answer is
+     * broadcast once — the browser already rendered the raw model body live,
+     * and a plain {@code content_delta} append would show a second copy whose
+     * source lines differ. The replace event carries the full authoritative
+     * text so the client can overwrite the provisional span regardless of
+     * whether sources were appended or rewritten in place.
+     * <p>
+     * The evidence-insufficient terminal turn is excluded: its FINAL_ANSWER is
+     * only a warning while the rejected body lives in STREAMED_CONTENT, and
+     * both must remain visible.
+     */
+    static void addFinalAnswerDeltas(List<AgentService.StreamDelta> deltas,
+                                     String answer,
+                                     boolean contentAlreadyStreamed,
+                                     String finishReason) {
+        if (answer == null || answer.isEmpty()) {
+            return;
+        }
+        addWithKindEvent(deltas, AgentService.StreamDelta.finalAnswer(answer, contentAlreadyStreamed));
+        if (!contentAlreadyStreamed
+                && !FinishReason.EVIDENCE_INSUFFICIENT.getValue().equals(finishReason)) {
+            deltas.add(AgentService.StreamDelta.event(
+                    "final_answer_replace", Map.of("text", answer)));
         }
     }
 

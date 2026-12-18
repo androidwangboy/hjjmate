@@ -765,4 +765,32 @@ public class ModelProviderService {
             Map<String, AvailableProviderPool.RemovalReason> poolSnapshot,
             Map<String, ProviderHealthTracker.ProviderHealthSnapshot> healthSnapshot,
             ProviderInitProbe initProbe) {}
+
+    public List<ProviderModelDTO> listActiveModel() {
+        List<ModelProviderEntity> providers = modelProviderMapper.selectList(
+            new LambdaQueryWrapper<ModelProviderEntity>().eq(ModelProviderEntity::getEnabled, true)
+        );
+
+        if(providers == null || providers.isEmpty()){
+            return List.of();
+        }
+
+        List<ProviderModelDTO> dtos = new ArrayList<>();
+        for(ModelProviderEntity provider : providers){
+            List<ModelConfigEntity> models = modelConfigService.listModelsByProvider(provider.getProviderId());
+            if(models == null || models.isEmpty()){
+                continue;
+            }
+            for(ModelConfigEntity model : models){
+                ProviderModelDTO dto = new ProviderModelDTO();
+                dto.setProviderId(provider.getProviderId());
+                dto.setGenerateKwargs(provider.getGenerateKwargs());
+                dto.setModelId(model.getId().toString());
+                dto.setModelName(model.getModelName());
+                dtos.add(dto);
+            }
+
+        }
+        return dtos;
+    }
 }

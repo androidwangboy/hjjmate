@@ -25,11 +25,15 @@ export type SSEEventType =
   // 审批事件
   | 'tool_approval_requested'
   | 'tool_approval_resolved'
+  // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：新增 Dify 人工审批待办 SSE 事件类型；代码来源：AI生成
+  | 'approval_required'
   // 恢复/警告事件
   | 'warning'
   // Producer-assigned content semantics of the span that just closed its
   // completion (pre_tool_narration / grounded_narration / final_answer)
   | 'segment_kind'
+  // 修改人:祝奔；时间：2026-12-16T06:52:13.272Z；修改原因/内容：新增权威最终答案替换事件，用于前端覆盖服务端改写过来源表格的临时流式正文；代码来源：AI生成
+  | 'final_answer_replace'
   // Interrupt + Queue 事件
   | 'heartbeat'
   | 'turn_interrupt_requested'
@@ -69,6 +73,11 @@ export type SSEEventType =
   // exist in the union purely so TypeScript callers can register handlers
   // with a typed `on(event, handler)` signature.
   | 'stream_started'
+  // Dify 工作流节点运行态（与 /dify/workflows/*/debug-runs/stream 对齐）
+  // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：补充 Dify 流式运行的节点与运行开始事件名；代码来源：AI生成
+  | 'run_started'
+  | 'node_start'
+  | 'node_complete'
   | 'context_prepared'
   | 'llm_request_sent'
   | 'thinking_start'

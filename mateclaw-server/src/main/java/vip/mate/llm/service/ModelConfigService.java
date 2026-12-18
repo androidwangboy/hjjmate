@@ -229,6 +229,17 @@ public class ModelConfigService {
                 .last("LIMIT 1"));
     }
 
+    public ModelConfigEntity getPrimaryChatModelByProvider(String providerId, String modelName) {
+        if (providerId == null || providerId.isBlank() ||  modelName == null ||  modelName.isBlank()) return null;
+        return modelConfigMapper.selectOne(new LambdaQueryWrapper<ModelConfigEntity>()
+                                           .eq(ModelConfigEntity::getProvider, providerId)
+                                           .eq(ModelConfigEntity::getModelName, modelName)
+                                           .eq(ModelConfigEntity::getEnabled, true)
+                                           .eq(ModelConfigEntity::getModelType, "chat")
+                                           .orderByAsc(ModelConfigEntity::getId)
+                                           .last("LIMIT 1"));
+    }
+
     public ModelConfigEntity createModel(ModelConfigEntity entity) {
         validateModel(entity, null);
         if (Boolean.TRUE.equals(entity.getIsDefault())) {

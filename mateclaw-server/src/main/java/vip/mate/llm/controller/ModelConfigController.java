@@ -46,6 +46,13 @@ public class ModelConfigController {
         return R.ok(modelProviderService.listProviders());
     }
 
+
+    @Operation(summary = "获取 Provider 列表（仅 激活的model）")
+    @GetMapping("/active-model")
+    @RequireGlobalAdmin
+    public R<List<ProviderModelDTO>> listActiveModel() {
+        return R.ok(modelProviderService.listActiveModel());
+    }
     /**
      * Provider id + display name only. {@link #list()} stays admin-only because
      * it carries connection settings; binding an agent to a preferred provider

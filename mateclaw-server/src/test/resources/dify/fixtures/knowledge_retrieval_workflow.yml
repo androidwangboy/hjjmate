@@ -1,0 +1,80 @@
+# 修改人:祝奔；时间：2026-12-11T06:13:52.938Z；修改原因/内容：新增知识检索节点基准夹具，覆盖导入矩阵的节点类型要求；代码来源：AI生成
+app:
+  description: 'Workflow with a knowledge retrieval node.'
+  icon: 📚
+  icon_background: '#E0F2FE'
+  mode: workflow
+  name: knowledge-retrieval
+  use_icon_as_answer_icon: false
+dependencies: []
+kind: app
+version: 0.6.0
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features: {}
+  graph:
+    edges:
+    - data: {isInIteration: false, sourceType: start, targetType: knowledge-retrieval}
+      id: e-start-kb
+      source: start-1
+      sourceHandle: source
+      target: kb-1
+      targetHandle: target
+      type: custom
+    - data: {isInIteration: false, sourceType: knowledge-retrieval, targetType: end}
+      id: e-kb-end
+      source: kb-1
+      sourceHandle: source
+      target: end-1
+      targetHandle: target
+      type: custom
+    nodes:
+    - data:
+        desc: ''
+        selected: false
+        title: Start
+        type: start
+        variables:
+        - label: query
+          options: []
+          required: true
+          type: text-input
+          variable: query
+      height: 90
+      id: start-1
+      position: {x: 30, y: 200}
+      type: custom
+      width: 244
+    - data:
+        dataset_ids: ['7']
+        desc: ''
+        multiple_retrieval_config: {score_threshold: 0.5, top_k: 5}
+        retrieval_mode: multiple
+        selected: false
+        title: Knowledge Retrieval
+        type: knowledge-retrieval
+        variables:
+        - value_selector: [start-1, query]
+          value_type: string
+          variable: query
+      height: 90
+      id: kb-1
+      position: {x: 330, y: 200}
+      type: custom
+      width: 244
+    - data:
+        desc: ''
+        outputs:
+        - value_selector: [kb-1, text]
+          value_type: string
+          variable: text
+        selected: false
+        title: End
+        type: end
+      height: 90
+      id: end-1
+      position: {x: 630, y: 200}
+      type: custom
+      width: 244
+    viewport: {x: 0, y: 0, zoom: 0.7}

@@ -242,6 +242,8 @@ public class SkillScriptExecutionService {
                 }
             }
             injectPipMirrorEnv(pb);
+            // 修改人:祝奔；时间：2026-12-17T07:17:39.466Z；修改原因/内容：启动子进程前注入 Python UTF-8 编码环境变量，修复 Windows 下 stdout 重定向按 GBK 写入、Java 端按 UTF-8 读取导致中文乱码；代码来源：AI生成
+            injectPythonEncodingEnv(pb);
 
             process = pb.start();
 
@@ -336,6 +338,20 @@ public class SkillScriptExecutionService {
                 env.put("PIP_TRUSTED_HOST", host);
             }
         }
+    }
+
+    // 修改人:祝奔；时间：2026-12-17T07:17:39.466Z；修改原因/内容：新增 Python UTF-8 环境变量注入：PYTHONIOENCODING 统一 stdout/stderr 编码，PYTHONUTF8 开启 UTF-8 模式；对非 Python 进程无副作用；代码来源：AI生成
+    /**
+     * 注入 Python UTF-8 编码环境变量，使子进程 stdout/stderr 与 Java 端 UTF-8 解码保持一致。
+     * <p>Windows 下 Python 输出重定向到文件时默认按 locale（如 cp936/GBK）编码，而本类
+     * {@link #readFileTruncated} 固定按 UTF-8 解码，二者不一致会导致中文乱码。
+     * PYTHONIOENCODING 覆盖标准流编码，PYTHONUTF8 对 Python 3.7+ 全局启用 UTF-8 模式。
+     * 两个变量对 bash/node 等非 Python 进程无影响，故可统一注入。
+     */
+    private static void injectPythonEncodingEnv(ProcessBuilder pb) {
+        Map<String, String> env = pb.environment();
+        env.put("PYTHONIOENCODING", "utf-8");
+        env.put("PYTHONUTF8", "1");
     }
 
     private static String readFileTruncated(Path file, int maxBytes) {
