@@ -675,7 +675,16 @@
                       </div>
                       <button class="link-btn" @click="removePrompt(idx)">{{ t('difyWorkflow.fields.removePrompt') }}</button>
                     </div>
-                    <textarea rows="3" :value="p.text" @change="updatePrompt(idx, 'text', $event)" />
+                    <!-- 修改人:祝奔；时间：2026-12-18T00:00:00.000Z；修改原因/内容：记录提示词光标位置，供插入变量时定位；代码来源：AI生成 -->
+                    <textarea
+                      rows="3"
+                      :value="p.text"
+                      @change="updatePrompt(idx, 'text', $event)"
+                      @click="rememberPromptCursor(idx, $event)"
+                      @keyup="rememberPromptCursor(idx, $event)"
+                      @select="rememberPromptCursor(idx, $event)"
+                      @blur="rememberPromptCursor(idx, $event)"
+                    />
                   </div>
                   <button class="link-btn" @click="addPrompt">+ {{ t('difyWorkflow.fields.addPrompt') }}</button>
                 </div>
@@ -1187,7 +1196,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, markRaw, onMounted, provide, ref, watch } from 'vue'
+import { computed, markRaw, nextTick, onMounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Position, VueFlow, type Connection, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
@@ -1288,6 +1297,19 @@ const selectorField = ref<NodeField | null>(null)
 const selectorSearch = ref('')
 const promptMenuIndex = ref<number | null>(null)
 const promptSearch = ref('')
+// 修改人:祝奔；时间：2026-12-18T00:00:00.000Z；修改原因/内容：记录 LLM 提示词文本框光标位置，变量插入到光标处而非末尾；代码来源：AI生成
+interface PromptCursorState {
+  index: number
+  start: number
+  end: number
+  el: HTMLTextAreaElement
+}
+let promptCursor: PromptCursorState | null = null
+
+function rememberPromptCursor(index: number, event: Event) {
+  const el = event.target as HTMLTextAreaElement
+  promptCursor = { index, start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length, el }
+}
 const answerVarMenuOpen = ref(false)
 const answerVarSearch = ref('')
 const pickField = ref<NodeField | null>(null)
@@ -3825,15 +3847,28 @@ function openPromptMenu(index: number) {
   promptSearch.value = ''
 }
 
+// 修改人:祝奔；时间：2026-12-18T00:00:00.000Z；修改原因/内容：变量按节点名称生成引用并插入到提示词光标位置；代码来源：AI生成
 function insertPromptVariable(index: number, option: SelectorOption) {
   const prompts = promptItems.value.map((p) => ({ ...p }))
   if (!prompts[index]) prompts[index] = { role: 'user', text: '' }
-  const reference = `{{#${option.nodeId}.${option.field}#}}`
+  const reference = `{{#${option.nodeTitle}.${option.field}#}}`
   const current = String(prompts[index].text ?? '')
-  prompts[index].text = current ? `${current}${reference}` : reference
+  const cursor = promptCursor?.index === index ? promptCursor : null
+  const start = cursor ? Math.min(cursor.start, current.length) : current.length
+  const end = cursor ? Math.min(cursor.end, current.length) : current.length
+  prompts[index].text = `${current.slice(0, start)}${reference}${current.slice(end)}`
   writeNodeData({ ...rawNodeData(), prompt_template: prompts })
   promptMenuIndex.value = null
   promptSearch.value = ''
+  if (cursor) {
+    const caret = start + reference.length
+    const el = cursor.el
+    void nextTick(() => {
+      el.focus()
+      el.setSelectionRange(caret, caret)
+    })
+  }
+  promptCursor = null
 }
 
 function openAnswerVarMenu() {
