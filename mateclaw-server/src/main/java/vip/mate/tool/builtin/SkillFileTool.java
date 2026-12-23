@@ -251,6 +251,7 @@ public class SkillFileTool {
                 TokenEstimator.estimateTokens(content));
     }
 
+    // 修改人:祝奔；时间：2026-12-23T08:07:04.427Z；修改原因/内容：listSkillFiles 方法体补齐 templates/ 目录树输出，与工具描述保持一致，使 Agent 能发现样例模板；代码来源：AI生成
     @Tool(description = """
         List all files in a skill's references/ and scripts/ and templates/ directories.
         Use this to explore what files are available in a skill before reading them.
@@ -298,6 +299,14 @@ public class SkillFileTool {
         sb.append("\nscripts/\n");
         if (skill.getScripts() != null && !skill.getScripts().isEmpty()) {
             formatTree(sb, skill.getScripts(), "  ");
+        } else {
+            sb.append("  (empty)\n");
+        }
+
+        // Templates
+        sb.append("\ntemplates/\n");
+        if (skill.getTemplates() != null && !skill.getTemplates().isEmpty()) {
+            formatTree(sb, skill.getTemplates(), "  ");
         } else {
             sb.append("  (empty)\n");
         }
