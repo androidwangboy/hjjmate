@@ -965,8 +965,8 @@ public class ReasoningNode implements NodeAction {
             // Age-based compaction then drops the body of tool responses older
             // than the K most recent into a one-line placeholder, preserving
             // the toolCallId / tool name and any on-disk spill path.
-            messages = conversationWindowManager.compactAgedToolResponses(
-                    messages, KEEP_RECENT_TOOL_RESPONSES);
+            /* messages = conversationWindowManager.compactAgedToolResponses(
+                    messages, KEEP_RECENT_TOOL_RESPONSES); */
         }
         // 修改人:祝奔；时间：2026-12-03T07:54:35.500Z；修改原因/内容：阶段二 A 主线——必须在预算裁剪/压缩之后再判定“正文仍可见”，否则 hint 会基于即将被丢弃的响应谎称已加载；代码来源：AI生成
         java.util.Set<String> visibleLoaded = vip.mate.agent.context.LoadedSkillHistoryResolver

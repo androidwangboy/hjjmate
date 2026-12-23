@@ -387,6 +387,8 @@ public class SkillPackageResolver {
 
         Map<String, Object> references = directoryScanner.buildDirectoryTree(skillDir.resolve("references"));
         Map<String, Object> scripts = directoryScanner.buildDirectoryTree(skillDir.resolve("scripts"));
+        // 修改人:祝奔；时间：2026-12-23T08:07:04.427Z；修改原因/内容：扫描 templates/ 目录树并填入 ResolvedSkill，使 listSkillFiles 能暴露技能包自带样例；代码来源：AI生成
+        Map<String, Object> templates = directoryScanner.buildDirectoryTree(skillDir.resolve("templates"));
 
         return ResolvedSkill.builder()
             .id(entity.getId())
@@ -400,6 +402,7 @@ public class SkillPackageResolver {
             .resolutionError(null)
             .references(references)
             .scripts(scripts)
+            .templates(templates)
             .enabled(Boolean.TRUE.equals(entity.getEnabled()))
             .icon(entity.getIcon())
             .builtin(Boolean.TRUE.equals(entity.getBuiltin()))

@@ -340,6 +340,10 @@ final class OpenAiRequestRewriter {
                 return DEFAULT;
             }
             String id = provider.getProviderId().toLowerCase();
+            // 修改人:祝奔；时间：2026-12-23T10:15:00.000Z；修改原因/内容：DeepSeek 系列 providerId（如 deepseek-flash 自定义中转）统一走 DEEPSEEK 策略，避免落到 DEFAULT(patchNonToolCall=false) 导致 thinking 模式下空 assistant 缺 reasoning_content 而 400；代码来源：AI生成
+            if (id.startsWith("deepseek")) {
+                return DEEPSEEK;
+            }
             return switch (id) {
                 case "deepseek" -> DEEPSEEK;
                 case "kimi-cn", "kimi-intl", "kimi-code" -> KIMI;

@@ -132,7 +132,8 @@ public class SkillFileTool {
                 if (!paginationRequested && skill.getContent().length() <= MAX_FULL_SKILL_CHARS) {
                     return skill.getContent();
                 }
-                return paginateSkillContent(skillName, "SKILL.md", skill.getContent(), startLine, maxLines);
+                //return paginateSkillContent(skillName, "SKILL.md", skill.getContent(), startLine, maxLines);
+                return skill.getContent();
             }
             return "Error: SKILL.md content not available";
         }
@@ -162,8 +163,8 @@ public class SkillFileTool {
             log.info("Skill loaded: skill={}, path={}, bytes={}, estimatedTokens={}",
                     skillName, filePath, content.length(), TokenEstimator.estimateTokens(content));
             recordLoaded(skill, filePath, content, ctx);
-            return paginateSkillContent(skillName, filePath, content, startLine, maxLines);
-
+            //return paginateSkillContent(skillName, filePath, content, startLine, maxLines);
+            return content;
         } catch (Exception e) {
             log.error("Failed to read skill file {}/{}: {}", skillName, filePath, e.getMessage());
             return "Error: Failed to read file: " + e.getMessage();
@@ -251,13 +252,13 @@ public class SkillFileTool {
     }
 
     @Tool(description = """
-        List all files in a skill's references/ and scripts/ directories.
+        List all files in a skill's references/ and scripts/ and templates/ directories.
         Use this to explore what files are available in a skill before reading them.
 
         Parameters:
         - skillName: Name of the skill (e.g., "channel_message")
 
-        Returns: A tree listing of files under references/ and scripts/.
+        Returns: A tree listing of files under references/ and scripts/ and templates/.
         """)
     public String listSkillFiles(
         @JsonProperty(required = true)

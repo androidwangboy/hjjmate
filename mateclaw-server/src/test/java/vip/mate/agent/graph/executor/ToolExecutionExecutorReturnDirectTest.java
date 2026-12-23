@@ -154,6 +154,37 @@ class ToolExecutionExecutorReturnDirectTest {
         assertTrue(laterTurn.responses().getFirst().responseData().contains("already loaded"));
     }
 
+    // 修改人:祝奔；时间：2026-12-23T07:11:41.810Z；修改原因/内容：补充 load_skill 按 skillName+filePath 组合去重的测试，同 skill 不同子文件应各自执行，仅完全相同的调用才去重；代码来源：AI生成
+    @Test
+    @DisplayName("load_skill dedupe key is skillName + filePath: distinct sub-files all execute")
+    void loadSkillDedupeKeyIncludesFilePath() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolCallback loadSkill = stubCallback("load_skill", false, args -> {
+            executions.incrementAndGet();
+            return "skill body";
+        });
+        ToolExecutionExecutor executor = newExecutor(loadSkill);
+        AssistantMessage.ToolCall skillMd = new AssistantMessage.ToolCall(
+                "c1", "function", "load_skill", "{\"skillName\":\"med\"}");
+        AssistantMessage.ToolCall workflow = new AssistantMessage.ToolCall(
+                "c2", "function", "load_skill", "{\"skillName\":\"med\",\"filePath\":\"references/workflow.md\"}");
+        AssistantMessage.ToolCall ctlExtends = new AssistantMessage.ToolCall(
+                "c3", "function", "load_skill", "{\"skillName\":\"med\",\"filePath\":\"references/ctl-extends.md\"}");
+        AssistantMessage.ToolCall duplicateWorkflow = new AssistantMessage.ToolCall(
+                "c4", "function", "load_skill", "{\"skillName\":\"MED\",\"filePath\":\"references\\\\workflow.md\"}");
+
+        ToolExecutionExecutor.ToolExecutionResult batch = executor.execute(
+                List.of(skillMd, workflow, ctlExtends, duplicateWorkflow),
+                "conv", "agent", false, "", null, ChatOrigin.EMPTY, Set.of());
+
+        // 3 distinct (skillName, filePath) pairs execute; the 4th is a normalized duplicate of c2
+        assertEquals(3, executions.get());
+        assertEquals(4, batch.responses().size());
+        assertTrue(batch.responses().get(3).responseData().contains("already loaded"));
+        assertFalse(batch.responses().get(1).responseData().contains("already loaded"));
+        assertFalse(batch.responses().get(2).responseData().contains("already loaded"));
+    }
+
     @Test
     @DisplayName("RFC-052: returnDirect tool throwing yields generic message (no exception details leak)")
     void directTool_throwing_genericErrorMessage() {

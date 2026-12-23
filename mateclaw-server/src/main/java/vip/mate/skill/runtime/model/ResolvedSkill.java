@@ -63,6 +63,11 @@ public class ResolvedSkill {
     /** scripts/ 目录树 */
     private Map<String, Object> scripts;
 
+    // 修改人:祝奔；时间：2026-12-23T08:07:04.427Z；修改原因/内容：新增 templates/ 目录树字段，供 listSkillFiles 暴露技能包自带样例模板；代码来源：AI生成
+    /** templates/ 目录树（样例模板等，不加载到上下文但可被 Agent 定位读取） */
+    @Builder.Default
+    private Map<String, Object> templates = Map.of();
+
     /** 是否启用 */
     private boolean enabled;
 

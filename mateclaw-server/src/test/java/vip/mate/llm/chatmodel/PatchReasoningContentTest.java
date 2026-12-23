@@ -293,6 +293,24 @@ class PatchReasoningContentTest {
                 "DeepSeek contract requires reasoning_content even on non-tool_call assistants when in thinking mode");
     }
 
+    // 修改人:祝奔；时间：2026-12-23T10:15:00.000Z；修改原因/内容：补充 deepseek-flash 自定义 providerId 命中 DEEPSEEK 策略的测试，确保空 assistant 在 thinking 模式下补 reasoning_content；代码来源：AI生成
+    @Test
+    @DisplayName("deepseek-flash providerId hits DEEPSEEK policy: empty assistant gets ' ' reasoning_content")
+    void deepseekFlash_providerId_patchesEmptyAssistant() {
+        List<String> thinkings = List.of("");
+        String token = AssistantThinkingRelay.stash(thinkings, null);
+
+        ChatCompletionRequest req = request(List.of(
+                user("q1"),
+                assistantPlain("plain answer")  // no tool_calls, relay thinking empty
+        ), token);
+
+        ChatCompletionRequest out = OpenAiRequestRewriter.patchReasoningContent(req, provider("deepseek-flash"));
+
+        assertEquals(" ", out.messages().get(1).reasoningContent(),
+                "deepseek-flash must use DEEPSEEK policy so empty assistant gets ' ' fallback instead of null");
+    }
+
     @Test
     @DisplayName("KIMI policy leaves non-tool_call assistants alone (patchNonToolCall=false)")
     void kimi_skipsNonToolCallAssistant() {

@@ -629,13 +629,18 @@ public class ToolExecutionExecutor {
             // parallel phase and read/record the same skill twice. Keep this in
             // the shared executor so both ActionNode and plan execution receive
             // identical protection while preserving one response per call id.
+            // 修改人:祝奔；时间：2026-12-23T07:11:41.810Z；修改原因/内容：load_skill 同批去重键由 skillName 改为 skillName+filePath 组合，避免用 load_skill 并行读取同一 skill 的不同 references 子文件时被误判为重复加载；代码来源：AI生成
             if ("load_skill".equals(toolName)) {
                 String requestedSkill = requestedSkillName(arguments);
                 if (requestedSkill != null
-                        && !seenSkillLoads.add(requestedSkill.toLowerCase(Locale.ROOT))) {
-                    String message = "Skill '" + requestedSkill + "' was already loaded earlier in this run. "
-                            + "Reuse the SKILL.md content already present in the conversation; "
-                            + "do not call load_skill for this skill again.";
+                        && !seenSkillLoads.add(skillLoadDedupeKey(requestedSkill, arguments))) {
+                    String requestedPath = requestedSkillFilePath(arguments);
+                    String message = "Skill '" + requestedSkill + "'"
+                            + (requestedPath == null ? "" : " (file '" + requestedPath + "')")
+                            + " was already loaded earlier in this run. "
+                            + "Reuse the content already present in the conversation; "
+                            + "do not call load_skill for this "
+                            + (requestedPath == null ? "skill" : "file") + " again.";
                     log.debug("[ToolExecutor] Skipping duplicate load_skill({})", requestedSkill);
                     events.add(GraphEventPublisher.toolComplete(toolCall.id(), toolName, message, true));
                     allResponses.add(new ToolResponseMessage.ToolResponse(
@@ -748,6 +753,36 @@ public class ToolExecutionExecutor {
             }
             return value == null || value.isNull() || value.asText().isBlank()
                     ? null : value.asText().trim();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    // 修改人:祝奔；时间：2026-12-23T07:11:41.810Z；修改原因/内容：新增 load_skill 去重键计算方法，组合 skillName 与归一化 filePath（统一分隔符并小写，缺省视为 SKILL.md）；代码来源：AI生成
+    /** load_skill 同批去重键：skillName + filePath 组合，二者互不冲突。 */
+    private static String skillLoadDedupeKey(String skillName, String arguments) {
+        String normalizedSkill = skillName.toLowerCase(Locale.ROOT);
+        String filePath = requestedSkillFilePath(arguments);
+        // 无 filePath 时代表加载 SKILL.md，用固定小写标记（与显式 filePath="SKILL.md" 归一化后一致）
+        return normalizedSkill + "|" + (filePath == null ? "skill.md" : filePath);
+    }
+
+    /** 提取并归一化 load_skill 的 filePath（兼容 file_path 别名），无则返回 null。 */
+    private static String requestedSkillFilePath(String arguments) {
+        if (arguments == null || arguments.isBlank()) {
+            return null;
+        }
+        try {
+            var node = OBJECT_MAPPER.readTree(arguments);
+            var value = node.get("filePath");
+            if (value == null || value.isNull() || value.asText().isBlank()) {
+                value = node.get("file_path");
+            }
+            if (value == null || value.isNull() || value.asText().isBlank()) {
+                return null;
+            }
+            // 统一反斜杠为正斜杠并小写，避免 Windows/大小写差异导致同一文件被当成两次加载
+            return value.asText().trim().replace('\\', '/').toLowerCase(Locale.ROOT);
         } catch (Exception ignored) {
             return null;
         }
