@@ -27,6 +27,11 @@ public class DifyWorkflowEntity {
 
     private String description;
 
+    // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：新增图标字段，支持卡片图标编辑与展示；代码来源：AI生成
+    /** 卡片图标：emoji / pi:name / http(s) URL；空表示使用名称首字。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String icon;
+
     /** workflow / advanced-chat。 */
     private String mode;
 

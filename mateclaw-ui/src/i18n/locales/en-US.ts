@@ -5157,6 +5157,11 @@ export default {
     startVariables: 'Input variables',
     addVariable: 'Add variable',
     editVariable: 'Edit variable',
+    // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：卡片元数据编辑弹框文案；代码来源：AI生成
+    editMetaTitle: 'Edit workflow',
+    editMetaSave: 'Save changes',
+    editMetaSuccess: 'Workflow details updated',
+    icon: 'Icon',
     deleteVariable: 'Delete variable',
     noVariables: 'No input variables yet',
     noStartNode: 'No start node found on the canvas; cannot add a variable',
@@ -5292,6 +5297,8 @@ export default {
       importIntoFailed: 'DSL import failed',
       invalidYml: 'Only .yml files can be imported',
       invalidName: 'Workflow name is required',
+      // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：工作流元数据更新失败提示；代码来源：AI生成
+      updateMetaFailed: 'Failed to update workflow details',
       invalidVariable: 'Variable label and name are required',
       // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：调试文件上传失败提示；代码来源：AI生成
       fileUploadFailed: 'File upload failed',

@@ -5247,6 +5247,11 @@ export default {
     startVariables: '输入变量',
     addVariable: '新增变量',
     editVariable: '编辑变量',
+    // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：卡片元数据编辑弹框文案；代码来源：AI生成
+    editMetaTitle: '编辑工作流',
+    editMetaSave: '保存修改',
+    editMetaSuccess: '工作流信息已更新',
+    icon: '图标',
     deleteVariable: '删除变量',
     noVariables: '暂无输入变量',
     noStartNode: '画布中未找到开始节点，无法新增变量',
@@ -5382,6 +5387,8 @@ export default {
       importIntoFailed: '导入 DSL 失败',
       invalidYml: '仅支持导入 .yml 格式文件',
       invalidName: '工作流名称不能为空',
+      // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：工作流元数据更新失败提示；代码来源：AI生成
+      updateMetaFailed: '更新工作流信息失败',
       invalidVariable: '变量显示名称与标识不能为空',
       // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：调试文件上传失败提示；代码来源：AI生成
       fileUploadFailed: '文件上传失败',

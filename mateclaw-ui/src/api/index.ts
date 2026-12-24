@@ -1756,6 +1756,8 @@ export interface DifyWorkflowSummary {
   workspaceId: number
   name: string
   description?: string | null
+  // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：工作流摘要增加图标字段，供卡片展示与编辑；代码来源：AI生成
+  icon?: string | null
   mode: string
   draftJson?: string | null
   importedDslVersion?: string | null
@@ -1928,9 +1930,10 @@ export const difyWorkflowApi = {
   list: (workspaceId: string | number) =>
     http.get<DifyWorkflowSummary[]>('/dify/workflows', { params: { workspaceId } }),
   get: (id: number) => http.get<DifyWorkflowSummary>(`/dify/workflows/${id}`),
-  create: (data: { name: string; description?: string; mode?: string }) =>
+  // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：创建与元数据更新接口支持可选图标字段；代码来源：AI生成
+  create: (data: { name: string; description?: string; mode?: string; icon?: string | null }) =>
     http.post<DifyWorkflowSummary>('/dify/workflows', data),
-  updateMeta: (id: number, data: { name?: string; description?: string }) =>
+  updateMeta: (id: number, data: { name?: string; description?: string; icon?: string | null }) =>
     http.put<DifyWorkflowSummary>(`/dify/workflows/${id}/meta`, data),
   copy: (id: number, data?: { name?: string; description?: string }) =>
     http.post<DifyWorkflowSummary>(`/dify/workflows/${id}/copy`, data ?? {}),

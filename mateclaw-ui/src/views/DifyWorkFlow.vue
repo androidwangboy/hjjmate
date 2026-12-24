@@ -91,7 +91,11 @@
               @keydown.space.prevent="openWorkflow(wf)"
             >
               <div class="card-top">
-                <div class="card-icon" :style="cardIconStyle(wf)">{{ cardInitial(wf) }}</div>
+                <!-- 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：有自定义图标时展示 SkillIcon，否则回退名称首字；代码来源：AI生成 -->
+                <div class="card-icon" :style="cardIconStyle(wf)">
+                  <SkillIcon v-if="wf.icon" :value="wf.icon" :size="24" :fallback="cardInitial(wf)" />
+                  <template v-else>{{ cardInitial(wf) }}</template>
+                </div>
                 <div class="card-top-meta">
                   <!-- 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：当前登录人对该工作流有待审批时显示冒泡提醒及个数，点击直达审批；代码来源：AI生成 -->
                   <span
@@ -738,6 +742,37 @@
       </div>
     </div>
 
+    <!-- 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：卡片编辑弹框，修改工作流名称、描述与图标而不进入画布；代码来源：AI生成 -->
+    <div v-if="metaEditOpen" class="modal-backdrop" @click.self="metaEditOpen = false">
+      <div class="modal">
+        <div class="modal-title">{{ t('difyWorkflow.editMetaTitle') }}</div>
+        <label class="field">
+          <span>{{ t('difyWorkflow.nodeTitle') }}</span>
+          <input v-model="metaEditForm.name" :placeholder="t('difyWorkflow.namePlaceholder')" />
+        </label>
+        <label class="field">
+          <span>{{ t('difyWorkflow.descPlaceholder') }}</span>
+          <textarea v-model="metaEditForm.description" rows="4" />
+        </label>
+        <div class="field">
+          <span>{{ t('difyWorkflow.icon') }}</span>
+          <button type="button" class="meta-icon-trigger" @click="iconPickerOpen = true">
+            <span class="meta-icon-preview" :style="cardIconStyle(metaEditForm)">
+              <SkillIcon v-if="metaEditForm.icon" :value="metaEditForm.icon" :size="20" :fallback="cardInitial(metaEditForm)" />
+              <template v-else>{{ cardInitial(metaEditForm) }}</template>
+            </span>
+            <span class="meta-icon-value">{{ metaEditForm.icon || t('common.iconPicker.none') }}</span>
+            <span class="meta-icon-action">{{ t('common.iconPicker.pickerOpen') }}</span>
+          </button>
+        </div>
+        <div class="modal-actions">
+          <button class="btn-ghost" @click="metaEditOpen = false">{{ t('difyWorkflow.cancel') }}</button>
+          <button class="btn-primary" :disabled="busy" @click="saveMetaEdit">{{ t('difyWorkflow.editMetaSave') }}</button>
+        </div>
+      </div>
+    </div>
+    <SkillIconPicker v-model:visible="iconPickerOpen" v-model="metaEditForm.icon" />
+
     <!-- 修改人:祝奔；时间：2026-12-14T03:24:20.184Z；修改原因/内容：发布确认弹框，支持填写可选发布说明；代码来源：AI生成 -->
     <div v-if="publishOpen" class="modal-backdrop" @click.self="publishOpen = false">
       <div class="modal">
@@ -1248,6 +1283,9 @@ import '@vue-flow/controls/dist/style.css'
 import DifyNode from '@/components/dify/DifyNode.vue'
 import { mcConfirm } from '@/components/common/useConfirm'
 import McPagination from '@/components/common/McPagination.vue'
+// 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：复用通用图标组件与图标选择器，支持编辑工作流图标；代码来源：AI生成
+import SkillIcon from '@/components/common/SkillIcon.vue'
+import SkillIconPicker from '@/components/common/SkillIconPicker.vue'
 // 修改人:祝奔；时间：2026-12-15T06:40:00.000Z；修改原因/内容：复用对话同款 markdown 渲染与 JSON 视图展示待审产物；代码来源：AI生成
 import JsonView from '@/components/chat/JsonView.vue'
 import { useMarkdownRenderer } from '@/composables/useMarkdownRenderer'
@@ -1324,6 +1362,12 @@ const canvasMenu = ref<{
 } | null>(null)
 const createOpen = ref(false)
 const newWorkflow = ref({ name: '', description: '', mode: 'workflow' })
+// 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：卡片元数据编辑弹框与图标选择器状态；代码来源：AI生成
+const metaEditOpen = ref(false)
+const iconPickerOpen = ref(false)
+const metaEditForm = ref<{ id: number; name: string; description: string; icon: string }>({
+  id: 0, name: '', description: '', icon: '',
+})
 const importOpen = ref(false)
 const importTarget = ref<DifyWorkflowSummary | null>(null)
 const importFileName = ref('')
@@ -2143,12 +2187,15 @@ const pagedWorkflows = computed<DifyWorkflowSummary[]>(() => {
 watch(searchInput, () => { page.value = 1 })
 watch(() => workflows.value.length, () => { page.value = 1 })
 
-function cardInitial(wf: DifyWorkflowSummary): string {
-  return kbInitial(wf)
+// 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：卡片与编辑弹框共用图标视觉计算参数类型；代码来源：AI生成
+interface CardIconLike { id?: number | null; name?: string | null }
+function cardInitial(wf: CardIconLike): string {
+  return kbInitial({ name: wf.name ?? undefined })
 }
 
-function cardIconStyle(wf: DifyWorkflowSummary): Record<string, string> {
-  return { background: kbAccent(wf), color: kbAccentFg(wf) }
+function cardIconStyle(wf: CardIconLike): Record<string, string> {
+  const like = { id: wf.id ?? 0, name: wf.name ?? undefined }
+  return { background: kbAccent(like), color: kbAccentFg(like) }
 }
 
 function formatRelativeTime(value?: string | null): string {
@@ -2256,8 +2303,41 @@ function openWorkflow(wf: DifyWorkflowSummary) {
   void select(wf.id)
 }
 
+// 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：卡片右下角编辑改为弹框修改名称、描述与图标，不再直接进入画布；代码来源：AI生成
 function editWorkflow(wf: DifyWorkflowSummary) {
-  void select(wf.id)
+  openMenuId.value = null
+  metaEditForm.value = {
+    id: wf.id,
+    name: wf.name ?? '',
+    description: wf.description ?? '',
+    icon: wf.icon ?? '',
+  }
+  iconPickerOpen.value = false
+  metaEditOpen.value = true
+}
+
+async function saveMetaEdit() {
+  const name = metaEditForm.value.name.trim()
+  if (!name) {
+    notify(t('difyWorkflow.errors.invalidName'))
+    return
+  }
+  busy.value = true
+  try {
+    await difyWorkflowApi.updateMeta(metaEditForm.value.id, {
+      name,
+      description: metaEditForm.value.description,
+      icon: metaEditForm.value.icon,
+    })
+    metaEditOpen.value = false
+    iconPickerOpen.value = false
+    await reload()
+    notify(t('difyWorkflow.editMetaSuccess'))
+  } catch {
+    notify(t('difyWorkflow.errors.updateMetaFailed'))
+  } finally {
+    busy.value = false
+  }
 }
 
 function backToList() {
@@ -4752,4 +4832,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .debug-file-meta { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--mc-text-tertiary); }
 .debug-file-name { font-weight: 600; color: var(--mc-text-secondary); }
 .debug-file-path { font-family: monospace; word-break: break-all; color: var(--mc-primary); }
+/* 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：元数据编辑弹框图标选择入口样式；代码来源：AI生成 */
+.meta-icon-trigger { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--mc-border); border-radius: 8px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; font-family: inherit; text-align: left; }
+.meta-icon-trigger:hover { border-color: var(--mc-primary); }
+.meta-icon-preview { flex: none; width: 36px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 700; color: #fff; }
+.meta-icon-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--mc-text-secondary); font-family: monospace; }
+.meta-icon-action { flex: none; font-size: 12px; color: var(--mc-primary); font-weight: 600; }
 </style>

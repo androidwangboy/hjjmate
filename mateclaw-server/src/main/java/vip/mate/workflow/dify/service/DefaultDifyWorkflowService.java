@@ -124,6 +124,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         entity.setWorkspaceId(workspaceId);
         entity.setName(name);
         entity.setDescription(trimToNull(payload.getDescription()));
+        // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：创建工作流时写入可选图标；代码来源：AI生成
+        entity.setIcon(trimToNull(payload.getIcon()));
         entity.setMode(normalizeMode(payload.getMode()));
         entity.setDraftJson("{}");
         entity.setStatus("DRAFT");
@@ -148,6 +150,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
         copy.setName(name);
         copy.setDescription(request != null && request.getDescription() != null
                 ? request.getDescription() : source.getDescription());
+        // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：复制工作流时继承原图标；代码来源：AI生成
+        copy.setIcon(source.getIcon());
         copy.setMode(source.getMode());
         copy.setDraftJson(source.getDraftJson());
         copy.setImportedDslVersion(source.getImportedDslVersion());
@@ -207,6 +211,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
             entity.setName(name);
         }
         if (request.getDescription() != null) entity.setDescription(trimToNull(request.getDescription()));
+        // 修改人:祝奔；时间：2026-12-24T09:51:33.311Z；修改原因/内容：元数据编辑支持更新图标，传空串清除图标；代码来源：AI生成
+        if (request.getIcon() != null) entity.setIcon(trimToNull(request.getIcon()));
         entity.setUpdatedBy(currentUsername());
         workflowMapper.updateById(entity);
         return entity;
