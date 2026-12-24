@@ -282,7 +282,8 @@
               <div v-for="(v, i) in startVariables" :key="`${v.variable}-${i}`" class="start-var-row" @click="openEditVariable(i)">
                 <div class="start-var-line">
                   <span class="start-var-label">{{ v.label || t('difyWorkflow.unnamed') }}</span>
-                  <span class="start-var-type">{{ v.type === 'number' ? t('difyWorkflow.variableNumber') : t('difyWorkflow.variableString') }}</span>
+                  <!-- 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：开始变量列表展示 file 类型文案；代码来源：AI生成 -->
+                  <span class="start-var-type">{{ v.type === 'file' ? t('difyWorkflow.variableFile') : v.type === 'number' ? t('difyWorkflow.variableNumber') : t('difyWorkflow.variableString') }}</span>
                 </div>
                 <div class="start-var-meta">
                   <code>{{ v.variable }}</code>
@@ -917,6 +918,8 @@
           <select v-model="variableForm.type">
             <option value="string">{{ t('difyWorkflow.variableString') }}</option>
             <option value="number">{{ t('difyWorkflow.variableNumber') }}</option>
+            <!-- 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：开始节点新增变量支持 file 类型，允许上传文件；代码来源：AI生成 -->
+            <option value="file">{{ t('difyWorkflow.variableFile') }}</option>
           </select>
         </label>
         <label class="check-field">
@@ -976,28 +979,53 @@
           </div>
           <div class="debug-form">
             <div v-if="!debugVariables.length" class="diag-empty">{{ t('difyWorkflow.debugNoVariables') }}</div>
-            <label v-for="v in debugVariables" :key="String(v.variable)" class="field">
-              <span>{{ v.label || v.variable }}</span>
-              <textarea
-                v-if="v.type !== 'number'"
-                v-model="debugInputs[String(v.variable)]"
-                :placeholder="String(v.variable)"
-                :autosize="true"
-              />
-              <input
-                v-else
-                v-model.number="debugInputs[String(v.variable)]"
-                type="number"
-                :placeholder="String(v.variable)"
-              />
-            </label>
+            <!-- 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：file 类型开始变量提供上传入口，上传后将服务端绝对路径写入调试输入供下游使用；代码来源：AI生成 -->
+            <template v-for="v in debugVariables" :key="String(v.variable)">
+              <div v-if="v.type === 'file'" class="field debug-file-field">
+                <span>{{ v.label || v.variable }}</span>
+                <div class="debug-file-picker">
+                  <label class="btn-ghost debug-file-btn">
+                    {{ debugFileUploading[String(v.variable)] ? t('difyWorkflow.debugFileUploading') : t('difyWorkflow.debugFileSelect') }}
+                    <input
+                      type="file"
+                      :disabled="debugFileUploading[String(v.variable)]"
+                      @change="onDebugFileChange(String(v.variable), $event)"
+                    />
+                  </label>
+                  <button
+                    v-if="debugInputs[String(v.variable)]"
+                    class="link-btn"
+                    @click="clearDebugFile(String(v.variable))"
+                  >{{ t('difyWorkflow.debugFileClear') }}</button>
+                </div>
+                <div v-if="debugInputs[String(v.variable)]" class="debug-file-meta">
+                  <span v-if="debugFileNames[String(v.variable)]" class="debug-file-name">{{ debugFileNames[String(v.variable)] }}</span>
+                  <code class="debug-file-path" :title="String(debugInputs[String(v.variable)])">{{ debugInputs[String(v.variable)] }}</code>
+                </div>
+              </div>
+              <label v-else class="field">
+                <span>{{ v.label || v.variable }}</span>
+                <textarea
+                  v-if="v.type !== 'number'"
+                  v-model="debugInputs[String(v.variable)]"
+                  :placeholder="String(v.variable)"
+                  :autosize="true"
+                />
+                <input
+                  v-else
+                  v-model.number="debugInputs[String(v.variable)]"
+                  type="number"
+                  :placeholder="String(v.variable)"
+                />
+              </label>
+            </template>
             <div class="debug-actions">
               <button class="btn-ghost" @click="debugOpen = false">{{ t('difyWorkflow.cancel') }}</button>
               <!-- 修改人:祝奔；时间：2026-12-15T00:55:27.000Z；修改原因/内容：调试运行中把发送切换为停止，按 runId 请求中止；代码来源：AI生成 -->
               <button v-if="debugRunning" class="btn-danger" :disabled="debugStopping" @click="stopDebug">
                 {{ debugStopping ? t('difyWorkflow.debugStopping') : t('difyWorkflow.debugStop') }}
               </button>
-              <button v-else class="btn-primary" @click="sendDebug">{{ t('difyWorkflow.debugSend') }}</button>
+              <button v-else class="btn-primary" :disabled="debugFileUploadingActive" @click="sendDebug">{{ t('difyWorkflow.debugSend') }}</button>
             </div>
           </div>
         </template>
@@ -1349,6 +1377,10 @@ interface DebugMessageMeta {
   executions: DifyNodeExecution[]
 }
 const debugInputs = ref<Record<string, any>>({})
+// 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：调试抽屉 file 类型变量上传状态、文件名与上传中标记；代码来源：AI生成
+const debugFileNames = ref<Record<string, string>>({})
+const debugFileUploading = ref<Record<string, boolean>>({})
+const debugFileUploadingActive = computed(() => Object.values(debugFileUploading.value).some(Boolean))
 // 修改人:祝奔；时间：2026-12-17T04:59:18.895Z；修改原因/内容：按工作流缓存调试录入参数，便于修改节点后再次调试时复用上次输入；代码来源：AI生成
 const debugInputsByWorkflow = ref<Record<string, Record<string, any>>>({})
 // 修改人:祝奔；时间：2026-12-17T04:59:18.895Z；修改原因/内容：调试参数变化时实时按工作流缓存，无论是否发送均保留用户录入值；代码来源：AI生成
@@ -3034,19 +3066,53 @@ watch(debugOpen, (open) => {
 })
 
 // 修改人:祝奔；时间：2026-12-17T04:59:18.895Z；修改原因/内容：构建调试输入时优先沿用上次录入值，仅新增变量取默认值、已删除变量丢弃；代码来源：AI生成
+// 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：还原 file 类型变量缓存的绝对路径及文件名；代码来源：AI生成
 function buildDebugInputs(): Record<string, any> {
   const cached = selected.value
     ? (debugInputsByWorkflow.value[String(selected.value.id)] ?? {})
     : {}
   const inputs: Record<string, any> = {}
+  const names: Record<string, string> = {}
   debugVariables.value.forEach((v) => {
     const name = String(v.variable ?? '')
     if (!name) return
     inputs[name] = Object.prototype.hasOwnProperty.call(cached, name)
       ? cached[name]
       : v.default ?? ''
+    // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：从缓存的绝对路径取出文件名展示，兼容重新打开调试抽屉；代码来源：AI生成
+    if (v.type === 'file' && inputs[name]) {
+      names[name] = String(inputs[name]).replace(/\\/g, '/').split('/').pop() ?? ''
+    }
   })
+  debugFileNames.value = names
+  debugFileUploading.value = {}
   return inputs
+}
+
+// 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：上传调试文件并将服务端绝对路径写入对应开始变量，供下游节点读取；代码来源：AI生成
+async function onDebugFileChange(variable: string, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0] ?? null
+  input.value = ''
+  if (!file) return
+  debugFileUploading.value = { ...debugFileUploading.value, [variable]: true }
+  try {
+    const res = await difyWorkflowApi.uploadFile(file)
+    const path = String(res.data?.path ?? '')
+    if (!path) throw new Error(t('difyWorkflow.errors.fileUploadFailed'))
+    debugInputs.value = { ...debugInputs.value, [variable]: path }
+    debugFileNames.value = { ...debugFileNames.value, [variable]: file.name }
+    notify(t('difyWorkflow.debugFileUploaded'))
+  } catch {
+    notify(t('difyWorkflow.errors.fileUploadFailed'))
+  } finally {
+    debugFileUploading.value = { ...debugFileUploading.value, [variable]: false }
+  }
+}
+
+function clearDebugFile(variable: string) {
+  debugInputs.value = { ...debugInputs.value, [variable]: '' }
+  debugFileNames.value = { ...debugFileNames.value, [variable]: '' }
 }
 
 async function openDebug() {
@@ -3807,7 +3873,8 @@ function openEditVariable(index: number) {
   variableForm.value = {
     label: String(variable.label ?? ''),
     variable: String(variable.variable ?? ''),
-    type: variable.type === 'number' ? 'number' : 'string',
+    // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：编辑开始变量时保留 file 类型，避免被折叠为字符串；代码来源：AI生成
+    type: variable.type === 'number' ? 'number' : variable.type === 'file' ? 'file' : 'string',
     required: Boolean(variable.required),
   }
   variableModalOpen.value = true
@@ -4031,12 +4098,15 @@ function saveVariable() {
       default: '',
       options: [],
       placeholder: '',
-      max_length: next.type === 'number' ? 48 : 48000,
+      // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：file 类型变量不带字符串长度限制；代码来源：AI生成
+      ...(next.type === 'file' ? {} : { max_length: next.type === 'number' ? 48 : 48000 }),
     })
   } else if (original) {
     // Dify 还有 paragraph / select 等类型；未改动类型时保留原值，避免导出 DSL 时丢失语义。
-    const keepType = original.type !== 'string' && original.type !== 'number' && next.type === 'string'
+    const keepType = original.type !== 'string' && original.type !== 'number' && original.type !== 'file' && next.type === 'string'
     variables[index] = { ...original, ...next, type: keepType ? original.type : next.type }
+    // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：切换为 file 类型时移除字符串长度限制；代码来源：AI生成
+    if (next.type === 'file') delete variables[index].max_length
   }
   writeStartVariables(variables, variableTargetNodeId.value)
   variableModalOpen.value = false
@@ -4673,4 +4743,13 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .approval-resume-time { flex: none; font-size: 10px; color: var(--mc-text-secondary); font-variant-numeric: tabular-nums; }
 .approval-resume-text { margin: 8px 0 0; padding: 8px; max-height: 20vh; overflow: auto; border-radius: 6px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); font-family: monospace; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 16px; border-radius: 6px; z-index: 3000; }
+/* 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：调试抽屉 file 类型变量上传入口与绝对路径展示样式；代码来源：AI生成 */
+.debug-file-field { gap: 6px; }
+.debug-file-picker { display: flex; align-items: center; gap: 10px; }
+.debug-file-btn { position: relative; overflow: hidden; padding: 6px 10px; font-size: 12px; }
+.debug-file-btn input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.debug-file-btn input:disabled { cursor: not-allowed; }
+.debug-file-meta { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--mc-text-tertiary); }
+.debug-file-name { font-weight: 600; color: var(--mc-text-secondary); }
+.debug-file-path { font-family: monospace; word-break: break-all; color: var(--mc-primary); }
 </style>

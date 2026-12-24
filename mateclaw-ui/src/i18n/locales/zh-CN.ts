@@ -5088,6 +5088,11 @@ export default {
     debugStopping: '停止中...',
     debugStopFailed: '停止请求失败',
     debugNoVariables: '开始节点未定义输入变量，可直接发送运行。',
+    // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：调试抽屉文件类型变量上传入口文案；代码来源：AI生成
+    debugFileSelect: '上传文件',
+    debugFileUploading: '上传中...',
+    debugFileClear: '清除',
+    debugFileUploaded: '文件上传成功，已将绝对路径写入输入变量',
     debugFailed: '运行失败',
     // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：调试运行可视化与节点详情文案；代码来源：AI生成
     totalElapsed: '总耗时',
@@ -5251,6 +5256,8 @@ export default {
     variableRequired: '必填',
     variableString: '字符串',
     variableNumber: '数字',
+    // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：开始节点新增 file 类型变量文案；代码来源：AI生成
+    variableFile: '文件',
     variableNamePlaceholder: '请输入变量标识',
     saveVariable: '保存',
     fields: {
@@ -5376,6 +5383,8 @@ export default {
       invalidYml: '仅支持导入 .yml 格式文件',
       invalidName: '工作流名称不能为空',
       invalidVariable: '变量显示名称与标识不能为空',
+      // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：调试文件上传失败提示；代码来源：AI生成
+      fileUploadFailed: '文件上传失败',
       invalidJson: '字段内容不是合法的 JSON',
       publishFailed: '发布失败',
     },

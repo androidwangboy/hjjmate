@@ -12,6 +12,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 // 修改人:祝奔；时间：2026-12-14T09:12:48.000Z；修改原因/内容：修正 IPage 导入路径为 core.metadata；代码来源：AI生成
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import lombok.RequiredArgsConstructor;
+// 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：新增调试文件上传端点，引入日志注解与 multipart 相关类；代码来源：AI生成
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
@@ -24,7 +26,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import vip.mate.common.result.R;
@@ -40,6 +44,7 @@ import vip.mate.workflow.dify.api.dto.DifyModelMappingRequest;
 import vip.mate.workflow.dify.api.dto.DifyPublishRequest;
 import vip.mate.workflow.dify.api.dto.DifyPublishResult;
 import vip.mate.workflow.dify.api.dto.DifyPublishedWorkflow;
+import vip.mate.workflow.dify.api.dto.DifyFileUploadResponse;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowCreateRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowMetaRequest;
 import vip.mate.workflow.dify.api.dto.DifyWorkflowDraftRequest;
@@ -56,7 +61,12 @@ import vip.mate.workflow.dify.service.DifyWorkflowService;
 import vip.mate.workflow.dify.stream.DifyRunStreamRegistry;
 import vip.mate.workflow.dify.stream.DifyStreamEventNames;
 import vip.mate.workspace.core.annotation.RequireWorkspaceRole;
+// 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：复用工作区上传目录解析，保证文件落在工作区可访问范围内；代码来源：AI生成
+import vip.mate.workspace.core.service.ChatUploadLocationResolver;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.concurrent.ExecutorService;
@@ -67,6 +77,7 @@ import java.util.Map;
 /** Dify 兼容工作流 REST 入口，与现有 /api/v1/workflows 完全隔离。 */
 @Tag(name = "Dify 兼容工作流")
 @RestController
+@Slf4j
 @ConditionalOnProperty(name = "mateclaw.dify-workflow.enabled", havingValue = "true", matchIfMissing = true)
 @RequestMapping("/api/v1/dify/workflows")
 @RequiredArgsConstructor
@@ -77,6 +88,8 @@ public class DifyWorkflowController {
     private final DifyWorkflowService workflowService;
     // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：注入流式运行注册表，并参照 ChatController 使用虚拟线程执行图；代码来源：AI生成
     private final DifyRunStreamRegistry streamRegistry;
+    // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：复用工作区上传目录解析，保证调试上传文件落在工作区可访问范围内；代码来源：AI生成
+    private final ChatUploadLocationResolver uploadLocationResolver;
     // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：注入人工审批服务；代码来源：AI生成
     private final DifyApprovalService approvalService;
     private final ExecutorService sseExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -466,6 +479,33 @@ public class DifyWorkflowController {
             @RequestHeader("X-Workspace-Id") long workspaceId,
             @RequestBody DifyModelMappingRequest request) {
         return R.ok(workflowService.upsertModelMapping(workspaceId, request));
+    }
+
+    // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：新增调试文件上传端点，返回服务端绝对路径供 file 类型开始变量提供给下游节点；代码来源：AI生成
+    @Operation(summary = "上传 Dify 工作流调试文件并返回服务端绝对路径")
+    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public R<DifyFileUploadResponse> uploadFile(@RequestHeader("X-Workspace-Id") long workspaceId,
+                                                @RequestPart("file") MultipartFile file) throws IOException {
+        if (file == null || file.isEmpty()) {
+            return R.fail("上传文件不能为空");
+        }
+        String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "file";
+        String safeFilename = Path.of(originalFilename).getFileName().toString().replaceAll("[^a-zA-Z0-9._-]", "_");
+        Path writeDir = uploadLocationResolver.resolveUploadRoot(workspaceId, null)
+                .resolve("dify-workflow")
+                .resolve(String.valueOf(workspaceId))
+                .resolve(LocalDate.now().toString());
+        Files.createDirectories(writeDir);
+        Path target = writeDir.resolve(System.currentTimeMillis() + "_" + safeFilename);
+        file.transferTo(target);
+        log.info("Dify workflow debug file uploaded: workspaceId={}, file={}", workspaceId, target);
+
+        DifyFileUploadResponse response = new DifyFileUploadResponse();
+        response.setFileName(originalFilename);
+        response.setPath(target.toAbsolutePath().normalize().toString());
+        response.setSize(file.getSize());
+        response.setContentType(file.getContentType());
+        return R.ok(response);
     }
 
     // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：在请求线程解析公共 baseUrl，供异步专家节点生成绝对下载链接；代码来源：AI生成

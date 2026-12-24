@@ -4998,6 +4998,11 @@ export default {
     debugStopping: 'Stopping...',
     debugStopFailed: 'Failed to request stop',
     debugNoVariables: 'No input variables defined on the start node; send to run directly.',
+    // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：调试抽屉文件类型变量上传入口文案；代码来源：AI生成
+    debugFileSelect: 'Upload file',
+    debugFileUploading: 'Uploading...',
+    debugFileClear: 'Clear',
+    debugFileUploaded: 'File uploaded; absolute path saved to the input variable',
     debugFailed: 'Run failed',
     // 修改人:祝奔；时间：2026-12-14T05:57:13.618Z；修改原因/内容：调试运行可视化与节点详情文案；代码来源：AI生成
     totalElapsed: 'Total elapsed',
@@ -5161,6 +5166,8 @@ export default {
     variableRequired: 'Required',
     variableString: 'String',
     variableNumber: 'Number',
+    // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：开始节点新增 file 类型变量文案；代码来源：AI生成
+    variableFile: 'File',
     variableNamePlaceholder: 'Enter variable name',
     saveVariable: 'Save',
     fields: {
@@ -5286,6 +5293,8 @@ export default {
       invalidYml: 'Only .yml files can be imported',
       invalidName: 'Workflow name is required',
       invalidVariable: 'Variable label and name are required',
+      // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：调试文件上传失败提示；代码来源：AI生成
+      fileUploadFailed: 'File upload failed',
       invalidJson: 'Field value is not valid JSON',
       publishFailed: 'Publish failed',
     },

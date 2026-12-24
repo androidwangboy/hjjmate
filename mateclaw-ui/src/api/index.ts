@@ -1914,6 +1914,14 @@ export interface DifyWorkflowRevisionPage {
   size: number
 }
 
+// 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：定义调试文件上传响应类型，path 为服务端绝对路径；代码来源：AI生成
+export interface DifyFileUploadResponse {
+  fileName: string
+  path: string
+  size: number
+  contentType?: string | null
+}
+
 /** Dify 通道独立于现有 workflowApi；两者不共用表、不改彼此行为。 */
 // 修改人:祝奔；时间：2026-12-09T06:10:54.243Z；修改原因/内容：增加创建、复制、删除、覆盖导入与元数据更新接口；代码来源：AI生成
 export const difyWorkflowApi = {
@@ -1969,6 +1977,15 @@ export const difyWorkflowApi = {
   listModelMappings: () => http.get<DifyModelMapping[]>('/dify/workflows/model-mappings'),
   upsertModelMapping: (data: Omit<DifyModelMapping, 'id' | 'workspaceId'>) =>
     http.post<DifyModelMapping>('/dify/workflows/model-mappings', data),
+  // 修改人:祝奔；时间：2026-12-24T07:21:04.280Z；修改原因/内容：上传调试文件并返回服务端绝对路径，供 file 类型开始变量提供给下游；代码来源：AI生成
+  uploadFile: (file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return http.post<DifyFileUploadResponse>('/dify/workflows/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000,
+    })
+  },
 }
 
 // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：创建 Dify 流式调试连接，手动补 X-Workspace-Id（useStream 的 fetch 不走 axios 拦截器）；代码来源：AI生成
