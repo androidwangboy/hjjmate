@@ -931,10 +931,14 @@
     </div>
 
     <!-- 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：版本历史抽屉改为非模态悬浮，不遮挡画布与节点属性面板；代码来源：AI生成 -->
+    <!-- 修改人:祝奔；时间：2026-12-24T07:00:06.403Z；修改原因/内容：保存调试与运行记录抽屉改为右侧非模态悬浮，不影响画布操作流程；代码来源：AI生成 -->
     <div
       v-if="debugOpen"
       class="debug-backdrop"
-      :class="{ 'debug-backdrop--floating': drawerMode === 'versions' }"
+      :class="{
+        'debug-backdrop--floating': drawerMode === 'versions',
+        'debug-backdrop--side': drawerMode !== 'versions',
+      }"
       @click.self="debugOpen = false"
     >
       <aside class="debug-drawer" @click.stop>
@@ -1153,7 +1157,16 @@
                   </div>
                   <div class="detail-section">
                     <span class="detail-label">{{ t('difyWorkflow.nodeInputs') }}</span>
-                    <pre>{{ formatTraceJson(row.exec?.inputJson) }}</pre>
+                    <pre>{{ formatInputTraceJson(row.exec?.inputJson) }}</pre>
+                  </div>
+                  <!-- 修改人:祝奔；时间：2026-12-24T06:32:42.085Z；修改原因/内容：运行详情展示 LLM 节点渲染后的系统/用户提示词；代码来源：AI生成 -->
+                  <div
+                    v-for="prompt in promptSectionsOf(row.exec?.inputJson)"
+                    :key="prompt.role"
+                    class="detail-section"
+                  >
+                    <span class="detail-label">{{ prompt.label }}</span>
+                    <pre>{{ prompt.text }}</pre>
                   </div>
                   <div class="detail-section">
                     <span class="detail-label">{{ t('difyWorkflow.nodeOutputs') }}</span>
@@ -2148,7 +2161,16 @@ function notify(message: string) {
   window.setTimeout(() => { toast.value = '' }, 2600)
 }
 
+// 修改人:祝奔；时间：2026-12-24T07:07:34.596Z；修改原因/内容：判断指定入口的抽屉是否打开（含由该入口进入的运行详情），供再次点击按钮时关闭；代码来源：AI生成
+function isDrawerOpenFor(mode: 'chat' | 'history' | 'versions'): boolean {
+  if (!debugOpen.value) return false
+  return drawerMode.value === mode
+    || (drawerMode.value === 'detail' && detailReturnMode.value === mode)
+}
+
 async function reload() {
+  // 修改人:祝奔；时间：2026-12-24T07:07:34.596Z；修改原因/内容：刷新时关闭抽屉，避免残留非本流程的抽屉；代码来源：AI生成
+  closeDebugDrawer()
   try {
     const res = await difyWorkflowApi.list(workspaceId())
     workflows.value = (res.data as unknown as DifyWorkflowSummary[]) ?? []
@@ -2175,6 +2197,8 @@ async function loadPublished(id: number) {
 }
 
 async function select(id: number) {
+  // 修改人:祝奔；时间：2026-12-24T07:07:34.596Z；修改原因/内容：切换工作流时关闭抽屉，防止非本流程的抽屉打开；代码来源：AI生成
+  closeDebugDrawer()
   selectedId.value = id
   try {
     const res = await difyWorkflowApi.get(id)
@@ -2205,6 +2229,8 @@ function editWorkflow(wf: DifyWorkflowSummary) {
 }
 
 function backToList() {
+  // 修改人:祝奔；时间：2026-12-24T07:07:34.596Z；修改原因/内容：返回列表时关闭抽屉，防止非本流程的抽屉残留；代码来源：AI生成
+  closeDebugDrawer()
   view.value = 'list'
   selectedId.value = null
   selected.value = null
@@ -2542,6 +2568,11 @@ const historyFilterOptions = computed(() => [
 // 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：运行记录入口改由画布顶部传入当前工作流，并重置为近7天；代码来源：AI生成
 function openRunHistory(wf: DifyWorkflowSummary | null) {
   if (!wf) return
+  // 修改人:祝奔；时间：2026-12-24T07:07:34.596Z；修改原因/内容：再次点击运行记录按钮时关闭抽屉；代码来源：AI生成
+  if (isDrawerOpenFor('history')) {
+    closeDebugDrawer()
+    return
+  }
   // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：切换到运行记录时先退出历史版本查看态；代码来源：AI生成
   if (viewingRevision.value) backToDraft()
   openMenuId.value = null
@@ -2863,6 +2894,11 @@ watch(approvalOpen, (open) => {
 
 function openVersionHistory() {
   if (!selected.value || busy.value) return
+  // 修改人:祝奔；时间：2026-12-24T07:07:34.596Z；修改原因/内容：再次点击版本历史按钮时关闭抽屉；代码来源：AI生成
+  if (isDrawerOpenFor('versions')) {
+    closeDebugDrawer()
+    return
+  }
   // 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：重新打开版本历史时先退出上一轮查看态；代码来源：AI生成
   if (viewingRevision.value) backToDraft()
   revisionPage.value = 1
@@ -3015,6 +3051,11 @@ function buildDebugInputs(): Record<string, any> {
 
 async function openDebug() {
   if (!selected.value || busy.value) return
+  // 修改人:祝奔；时间：2026-12-24T07:07:34.596Z；修改原因/内容：再次点击保存调试按钮时关闭抽屉；代码来源：AI生成
+  if (isDrawerOpenFor('chat')) {
+    closeDebugDrawer()
+    return
+  }
   busy.value = true
   let phase: 'save' | 'compile' = 'save'
   try {
@@ -3067,6 +3108,56 @@ function formatDuration(ms?: number | null): string {
 function formatTraceJson(value?: string | null): string {
   if (value == null || String(value).trim() === '') return '—'
   return formatDebugContent(value)
+}
+
+// 修改人:祝奔；时间：2026-12-24T06:32:42.085Z；修改原因/内容：运行详情入参剔除提示词明细，单独按角色展示系统/用户提示词；代码来源：AI生成
+function parsePromptMessages(value?: string | null): Array<{ role: string; text: string }> {
+  if (!value) return []
+  try {
+    const parsed = JSON.parse(value)
+    const list = parsed?.prompt_messages
+    if (!Array.isArray(list)) return []
+    return list
+      .filter((m: any) => m && typeof m.text === 'string')
+      .map((m: any) => ({ role: String(m.role ?? 'user'), text: String(m.text) }))
+  } catch {
+    return []
+  }
+}
+
+function formatInputTraceJson(value?: string | null): string {
+  if (value == null || String(value).trim() === '') return '—'
+  try {
+    const parsed = JSON.parse(value)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'prompt_messages' in parsed) {
+      const { prompt_messages: _prompts, ...rest } = parsed
+      return formatDebugContent(rest)
+    }
+  } catch {
+    // 非 JSON 文本直接按原样展示
+  }
+  return formatDebugContent(value)
+}
+
+function promptSectionsOf(value?: string | null): Array<{ role: string; label: string; text: string }> {
+  const messages = parsePromptMessages(value)
+  if (!messages.length) return []
+  const labels: Record<string, string> = {
+    system: t('difyWorkflow.systemPrompt'),
+    user: t('difyWorkflow.userPrompt'),
+    assistant: t('difyWorkflow.assistantPrompt'),
+  }
+  const grouped = new Map<string, string[]>()
+  messages.forEach((m) => {
+    const texts = grouped.get(m.role) ?? []
+    texts.push(m.text)
+    grouped.set(m.role, texts)
+  })
+  return Array.from(grouped.entries()).map(([role, texts]) => ({
+    role,
+    label: labels[role] ?? role,
+    text: texts.join('\n\n'),
+  }))
 }
 
 function nodeTitle(nodeId: string): string {
@@ -4430,6 +4521,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 /* 修改人:祝奔；时间：2026-12-14T09:32:41.000Z；修改原因/内容：版本历史抽屉悬浮在左侧，右侧属性面板保持可见可操作；代码来源：AI生成 */
 .debug-backdrop--floating { justify-content: flex-start; align-items: stretch; padding: 16px; background: transparent; pointer-events: none; }
 .debug-backdrop--floating .debug-drawer { width: min(420px, 42vw); pointer-events: auto; border: 1px solid var(--mc-border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+/* 修改人:祝奔；时间：2026-12-24T07:00:06.403Z；修改原因/内容：保存调试与运行记录抽屉右侧悬浮，透明背景不拦截画布，保留圆角边框与阴影；代码来源：AI生成 */
+.debug-backdrop--side { justify-content: flex-end; align-items: stretch; padding: 16px; background: transparent; pointer-events: none; }
+.debug-backdrop--side .debug-drawer { width: min(520px, 42vw); pointer-events: auto; border: 1px solid var(--mc-border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.18); }
 .inspector-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .dify-inspector--readonly { opacity: .92; }
 /* 修改人:祝奔；时间：2026-12-14T08:48:28.000Z；修改原因/内容：调试与运行记录抽屉加宽，便于查看运行详情；代码来源：AI生成 */

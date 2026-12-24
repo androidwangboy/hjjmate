@@ -235,6 +235,34 @@ class DifyGraphEngineTest {
                         """)));
     }
 
+    // 修改人:祝奔；时间：2026-12-24T06:32:42.085Z；修改原因/内容：校验执行记录入参快照包含节点补充的提示词详情；代码来源：AI生成
+    @Test
+    void executionRecordCarriesNodeInputDetails() throws Exception {
+        registry.register(new DifyNode() {
+            @Override public String type() { return "prompt-node"; }
+            @Override public DifyNodeExecutionType executionType() { return DifyNodeExecutionType.EXECUTABLE; }
+            @Override public DifyNodeResult execute(DifyNodeContext ctx) {
+                return DifyNodeResult.success(objectMapper.createObjectNode());
+            }
+            @Override public JsonNode inputDetails(DifyNodeContext ctx) {
+                com.fasterxml.jackson.databind.node.ArrayNode messages = objectMapper.createArrayNode();
+                messages.addObject().put("role", "system").put("text", "sys");
+                messages.addObject().put("role", "user").put("text", "usr");
+                return messages;
+            }
+        });
+
+        DifyRunResult result = engine(graph("""
+                {"nodes":[{"id":"p","data":{"type":"prompt-node","title":"Prompt"}}],"edges":[]}
+                """)).run();
+
+        assertTrue(result.succeeded(), result.errorMessage());
+        JsonNode prompts = result.nodeExecutions().get(0).inputs().path("prompt_messages");
+        assertEquals(2, prompts.size());
+        assertEquals("sys", prompts.get(0).path("text").asText());
+        assertEquals("usr", prompts.get(1).path("text").asText());
+    }
+
     private DifyNode node(String type, DifyNodeExecutionType executionType,
                           Function<DifyNodeContext, DifyNodeResult> fn) {
         return new DifyNode() {

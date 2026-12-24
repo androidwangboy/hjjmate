@@ -5178,6 +5178,10 @@ export default {
     nodeInputs: '入参',
     nodeOutputs: '出参',
     nodeError: '错误原因',
+    // 修改人:祝奔；时间：2026-12-24T06:32:42.085Z；修改原因/内容：运行详情展示 LLM 节点系统/用户/助手提示词标签；代码来源：AI生成
+    systemPrompt: '系统提示词',
+    userPrompt: '用户提示词',
+    assistantPrompt: '助手提示词',
     clearTrace: '清除运行标记',
     unnamed: '(未命名)',
     listEmpty: '还没有 工作流，创建一个或导入一份 DSL 开始。',

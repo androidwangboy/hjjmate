@@ -146,4 +146,29 @@ class DifyVariablePoolTest {
         assertEquals("{\"name\":\"张三\"}", object.text());
         assertEquals("42", DifySegment.of(objectMapper.readTree("42")).text());
     }
+
+    // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：增加节点标题引用变量的回退渲染测试，验证不影响按 id 渲染与其他节点；代码来源：AI生成
+    @Test
+    void titleFallbackRenderingOnlyAppliesToOptInMethod() throws Exception {
+        JsonNode graph = objectMapper.readTree("""
+                {"nodes":[
+                  {"id":"code_abc123","data":{"type":"code","title":"code"}},
+                  {"id":"cn_node_9","data":{"type":"code","title":"代码节点"}}
+                ]}
+                """);
+        pool.indexNodeTitles(graph);
+        pool.add("code_abc123.model", "gpt-4");
+        pool.add("cn_node_9.plan", "中文模式");
+
+        String template = "当前模式：{{#code.model#}}，{{#代码节点.plan#}}，直接引用：{{#code_abc123.model#}}，未知：{{#missing.x#}}";
+        // 其他节点沿用原生 renderTemplate，标题引用保持原样
+        assertEquals("当前模式：{{#code.model#}}，{{#代码节点.plan#}}，直接引用：gpt-4，未知：{{#missing.x#}}",
+                pool.renderTemplate(template));
+        // LLM 提示词按标题回退解析
+        assertEquals("当前模式：gpt-4，中文模式，直接引用：gpt-4，未知：{{#missing.x#}}",
+                pool.renderTemplateWithTitleFallback(template));
+        // 迭代子图拷贝后依然保留标题索引
+        assertEquals("当前模式：gpt-4，中文模式，直接引用：gpt-4，未知：{{#missing.x#}}",
+                pool.copy().renderTemplateWithTitleFallback(template));
+    }
 }

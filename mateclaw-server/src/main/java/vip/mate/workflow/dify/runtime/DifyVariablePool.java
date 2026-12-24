@@ -37,6 +37,10 @@ public class DifyVariablePool {
     /** Dify 原生命名规则并允许节点 id 中的连字符，最多 16 级嵌套。 */
     public static final Pattern SELECTOR_PATTERN = Pattern.compile(
             "\\{\\{(#[a-zA-Z0-9_-]{1,64}(?:\\.[a-zA-Z_][a-zA-Z0-9_]{0,29}){1,16}#)\\}\\}");
+    // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：LLM 提示词按节点标题插入变量，标题可能含中文，放宽首段字符以匹配标题；代码来源：AI生成
+    /** 按节点标题回退解析时使用的宽松 selector 模式，仅覆盖 LLM 提示词渲染。 */
+    private static final Pattern TITLE_FALLBACK_SELECTOR_PATTERN = Pattern.compile(
+            "\\{\\{(#[^#\\r\\n]{1,512}#)\\}\\}");
 
     public record DifyVariable(List<String> selector, DifySegment segment) {
     }
@@ -44,6 +48,8 @@ public class DifyVariablePool {
     private final ObjectMapper objectMapper;
     // 修改人:祝奔；时间：2026-12-17T09:55:48.060Z；修改原因/内容：C1 并发安全——外层与内层 Map 均改用 ConcurrentHashMap，配合 computeIfAbsent 保证并行波次下读写原子且可见；代码来源：AI生成
     private final Map<String, Map<String, DifyVariable>> variables = new ConcurrentHashMap<>();
+    // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：增加节点标题到节点 id 的只读索引，仅用于 LLM 提示词按标题引用变量时回退解析，不改变变量池按 id 赋值逻辑；代码来源：AI生成
+    private final Map<String, String> titleToNodeId = new ConcurrentHashMap<>();
     // 修改人:祝奔；时间：2026-12-17T05:08:30.990Z；修改原因/内容：按线程记录单个节点执行期间实际读取的两级 selector，供运行详情仅展示本节点入参；代码来源：AI生成
     private final ThreadLocal<Set<String>> inputCapture = new ThreadLocal<>();
 
@@ -121,6 +127,8 @@ public class DifyVariablePool {
     /** 深拷贝变量池，供迭代/循环子图创建独立运行上下文。 */
     public DifyVariablePool copy() {
         DifyVariablePool copy = new DifyVariablePool(objectMapper);
+        // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：拷贝节点标题索引，保证迭代子图 LLM 节点同样能按标题解析提示词变量；代码来源：AI生成
+        copy.titleToNodeId.putAll(titleToNodeId);
         variables.forEach((nodeId, nodeMap) -> nodeMap.forEach((name, variable) -> {
             DifySegment segment = variable.segment();
             JsonNode value = segment.value() == null ? null : segment.value().deepCopy();
@@ -283,15 +291,70 @@ public class DifyVariablePool {
         return result;
     }
 
+    // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：从图节点建立标题到 id 索引，供提示词按标题引用变量回退解析；代码来源：AI生成
+    /** 建立节点标题到节点 id 的只读索引（仅作用于模板按标题回退解析，不影响按 id 的变量读写）。 */
+    public void indexNodeTitles(JsonNode graph) {
+        if (graph == null || !graph.path("nodes").isArray()) {
+            return;
+        }
+        for (JsonNode node : graph.path("nodes")) {
+            String id = node.path("id").asText("");
+            String title = node.path("data").path("title").asText("");
+            if (!id.isBlank() && !title.isBlank()) {
+                titleToNodeId.putIfAbsent(title, id);
+            }
+        }
+    }
+
     /**
      * 渲染模板。未解析的变量保留原始 {@code {{#...#}}} 文本（与 Dify 行为一致），
      * 同时把缺失的 selector 以点分形式写入 missingSelectors，供节点级诊断使用。
      */
     public String renderTemplate(String template, List<String> missingSelectors) {
+        return renderTemplateInternal(template, missingSelectors, false);
+    }
+
+    public String renderTemplate(String template) {
+        return renderTemplate(template, null);
+    }
+
+    // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：新增按节点标题回退解析的渲染入口，仅供 LLM 提示词调用；代码来源：AI生成
+    /** 渲染模板，按 nodeId 无法命中时回退按节点标题匹配首段，供 LLM 提示词插入变量使用。 */
+    public String renderTemplateWithTitleFallback(String template, List<String> missingSelectors) {
+        return renderTemplateInternal(template, missingSelectors, true);
+    }
+
+    public String renderTemplateWithTitleFallback(String template) {
+        return renderTemplateWithTitleFallback(template, null);
+    }
+
+    // 修改人:祝奔；时间：2026-12-24T06:32:42.085Z；修改原因/内容：按遮蔽快照渲染模板，供运行详情展示提示词时避免泄露 secret 变量；代码来源：AI生成
+    /** 使用遮蔽后的快照渲染模板（secret 显示为 ***），供运行详情对外展示，不影响真实执行。 */
+    public String renderTemplateMasked(String template, boolean titleFallback) {
+        if (template == null || template.isEmpty()) {
+            return "";
+        }
+        ObjectNode maskedSnapshot = snapshot();
+        DifyVariablePool masked = new DifyVariablePool(objectMapper);
+        maskedSnapshot.fields().forEachRemaining(entry -> {
+            JsonNode group = entry.getValue();
+            if (group.isObject()) {
+                group.fields().forEachRemaining(var ->
+                        masked.add(List.of(entry.getKey(), var.getKey()), var.getValue()));
+            }
+        });
+        masked.titleToNodeId.putAll(titleToNodeId);
+        return titleFallback
+                ? masked.renderTemplateWithTitleFallback(template)
+                : masked.renderTemplate(template);
+    }
+
+    private String renderTemplateInternal(String template, List<String> missingSelectors, boolean titleFallback) {
         if (template == null) {
             return "";
         }
-        Matcher matcher = SELECTOR_PATTERN.matcher(template);
+        // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：仅 LLM 回退渲染使用宽松 selector 模式以支持中文节点标题；代码来源：AI生成
+        Matcher matcher = (titleFallback ? TITLE_FALLBACK_SELECTOR_PATTERN : SELECTOR_PATTERN).matcher(template);
         StringBuilder result = new StringBuilder();
         int cursor = 0;
         while (matcher.find()) {
@@ -299,7 +362,17 @@ public class DifyVariablePool {
             String fullMatch = matcher.group();
             String inner = matcher.group(1);
             List<String> selector = splitSelector(inner.substring(1, inner.length() - 1));
-            DifySegment segment = get(selector);
+            boolean directLookup = !titleFallback || variables.containsKey(selector.get(0));
+            // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：优先按原 selector 读取，仅当首段不是已存在的节点 id 分组时按标题回退到真实节点 id；代码来源：AI生成
+            DifySegment segment = directLookup ? get(selector) : null;
+            if (segment == null && !directLookup) {
+                String nodeId = titleToNodeId.get(selector.get(0));
+                if (nodeId != null) {
+                    List<String> byId = new ArrayList<>(selector);
+                    byId.set(0, nodeId);
+                    segment = get(byId);
+                }
+            }
             if (segment == null) {
                 if (missingSelectors != null) {
                     missingSelectors.add(String.join(".", selector));
@@ -312,10 +385,6 @@ public class DifyVariablePool {
         }
         result.append(template.substring(cursor));
         return result.toString();
-    }
-
-    public String renderTemplate(String template) {
-        return renderTemplate(template, null);
     }
 
     /** 从模板中提取全部 selector（点分路径列表）。 */
@@ -352,6 +421,8 @@ public class DifyVariablePool {
                 pool.add(List.of(CONVERSATION, name), variable.path("value"), false);
             }
         }
+        // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：构建变量池时同步建立节点标题索引；代码来源：AI生成
+        pool.indexNodeTitles(normalizedRoot.path("workflow").path("graph"));
         if (systemInputs != null) {
             systemInputs.forEach((key, value) -> pool.add(List.of(SYSTEM, key), value));
         }

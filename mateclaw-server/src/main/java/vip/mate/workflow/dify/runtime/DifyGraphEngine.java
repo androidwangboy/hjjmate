@@ -349,6 +349,8 @@ public class DifyGraphEngine {
             incoming.put(id, new ArrayList<>());
             outgoing.put(id, new ArrayList<>());
         }
+        // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：加载图时建立节点标题到 id 索引，供 LLM 提示词按标题插入的变量回退解析；代码来源：AI生成
+        variablePool.indexNodeTitles(graph);
         for (JsonNode edge : edgeArray) {
             String source = edge.path("source").asText("");
             String target = edge.path("target").asText("");
@@ -435,6 +437,15 @@ public class DifyGraphEngine {
                 // 修改人:祝奔；时间：2026-12-17T09:48:54.684Z；修改原因/内容：异常路径同样结束入参采集，避免 ThreadLocal 残留在线程池线程上污染后续节点；代码来源：AI生成
                 Set<String> captured = variablePool.endInputCapture();
                 inputs = variablePool.filterSnapshot(fullSnapshot, captured);
+                // 修改人:祝奔；时间：2026-12-24T06:32:42.085Z；修改原因/内容：节点补充的可读入参详情（如 LLM 渲染后的系统/用户提示词）并入入参快照，供运行详情展示；代码来源：AI生成
+                try {
+                    JsonNode details = handler.inputDetails(context);
+                    if (details != null && inputs instanceof ObjectNode inputObject) {
+                        inputObject.set("prompt_messages", details);
+                    }
+                } catch (Exception ignored) {
+                    // 详情渲染失败不影响节点执行结果
+                }
             }
 
             // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：停止信号优先于错误策略，直接落 ABORTED；代码来源：AI生成

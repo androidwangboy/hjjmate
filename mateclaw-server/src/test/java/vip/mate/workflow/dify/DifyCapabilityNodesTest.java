@@ -31,6 +31,8 @@ class DifyCapabilityNodesTest {
     private DifyVariablePool pool;
     private String llmAnswer;
     private boolean mappingAvailable;
+    // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：记录 LLM 实际收到的消息，验证提示词变量替换；代码来源：AI生成
+    private List<DifyLlmPort.ChatMessage> lastMessages;
 
     @BeforeEach
     void setUp() {
@@ -38,6 +40,7 @@ class DifyCapabilityNodesTest {
         pool = new DifyVariablePool(objectMapper);
         llmAnswer = "ok";
         mappingAvailable = true;
+        lastMessages = List.of();
     }
 
     @Test
@@ -181,8 +184,53 @@ class DifyCapabilityNodesTest {
         }
     }
 
+    // 修改人:祝奔；时间：2026-12-24T06:16:05.664Z；修改原因/内容：验证 LLM 提示词中按节点标题插入的变量被替换为实际值；代码来源：AI生成
+    @Test
+    void llmNodeRendersTitleBasedPromptVariable() throws Exception {
+        pool.indexNodeTitles(objectMapper.readTree("""
+                {"nodes":[{"id":"code_abc123","data":{"type":"code","title":"code"}}]}
+                """));
+        pool.add("code_abc123.model", "gpt-4");
+        DifyNodeResult result = run(new LlmNode(llmPort(), mappingPort()), """
+                {"model":{"provider":"openai","name":"gpt-4"},
+                 "prompt_template":[{"role":"user","text":"当前模式：{{#code.model#}}，根据用户提供的内容计算结果"}]}
+                """);
+        assertEquals(DifyNodeResult.Status.SUCCEEDED, result.status());
+        assertEquals("当前模式：gpt-4，根据用户提供的内容计算结果", lastMessages.get(0).content());
+    }
+
+    // 修改人:祝奔；时间：2026-12-24T06:32:42.085Z；修改原因/内容：验证 LLM 入参详情包含渲染后的系统/用户提示词且遮蔽 secret；代码来源：AI生成
+    @Test
+    void llmNodeInputDetailsExposeRenderedPromptsAndMaskSecrets() throws Exception {
+        pool = DifyVariablePool.fromGraph(objectMapper.readTree("""
+                {"workflow":{
+                   "environment_variables":[{"name":"API_KEY","value":"super-secret","secret":true}],
+                   "graph":{"nodes":[{"id":"code_abc123","data":{"type":"code","title":"code"}}]}
+                 }}
+                """), Map.of(), objectMapper);
+        pool.add("code_abc123.model", "gpt-4");
+        JsonNode data = objectMapper.readTree("""
+                {"model":{"provider":"openai","name":"gpt-4"},
+                 "prompt_template":[
+                   {"role":"system","text":"你是助手，密钥 {{#env.API_KEY#}}"},
+                   {"role":"user","text":"当前模式：{{#code.model#}}"}
+                 ]}
+                """);
+        DifyNode node = new LlmNode(llmPort(), mappingPort());
+        JsonNode details = node.inputDetails(new DifyNodeContext("n1", node.type(), data, pool, 1L, null, null, 42L));
+
+        assertEquals(2, details.size());
+        assertEquals("system", details.get(0).path("role").asText());
+        assertEquals("你是助手，密钥 ***", details.get(0).path("text").asText());
+        assertEquals("user", details.get(1).path("role").asText());
+        assertEquals("当前模式：gpt-4", details.get(1).path("text").asText());
+    }
+
     private DifyLlmPort llmPort() {
-        return (providerId, modelId, messages, params) -> llmAnswer;
+        return (providerId, modelId, messages, params) -> {
+            lastMessages = messages;
+            return llmAnswer;
+        };
     }
 
     private DifyModelMappingPort mappingPort() {

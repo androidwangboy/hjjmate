@@ -43,6 +43,19 @@ public class AgentNode implements DifyNode {
         return DifyNodeExecutionType.EXECUTABLE;
     }
 
+    // 修改人:祝奔；时间：2026-12-24T06:58:10.000Z；修改原因/内容：记录渲染后的用户提示词到节点入参快照，供运行详情展示；代码来源：AI生成
+    @Override
+    public JsonNode inputDetails(DifyNodeContext context) {
+        String prompt = context.variablePool().renderTemplateMasked(
+                context.nodeData().path("prompt").asText(""), false);
+        if (prompt == null || prompt.isEmpty()) {
+            return null;
+        }
+        ArrayNode messages = ObjectMapperHolder.MAPPER.createArrayNode();
+        messages.addObject().put("role", "user").put("text", prompt);
+        return messages;
+    }
+
     @Override
     public DifyNodeResult execute(DifyNodeContext context) {
         if (agentPort == null) {

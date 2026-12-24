@@ -95,6 +95,25 @@ class DifyAgentNodeTest {
         assertEquals(0, calls.get());
     }
 
+    // 修改人:祝奔；时间：2026-12-24T06:58:10.000Z；修改原因/内容：校验专家节点入参详情记录渲染后的用户提示词并遮蔽 secret；代码来源：AI生成
+    @Test
+    void inputDetailsRecordsRenderedUserPromptAndMasksSecrets() throws Exception {
+        pool = DifyVariablePool.fromGraph(objectMapper.readTree("""
+                {"workflow":{"environment_variables":[{"name":"API_KEY","value":"top-secret","secret":true}]}}
+                """), Map.of(), objectMapper);
+        pool.add("source.query", "问题");
+        DifyRunResult result = run(graph("12", "请处理 {{#source.query#}}，密钥 {{#env.API_KEY#}}", "text"),
+                (id, prompt, conv, ws) -> new DifyAgentPort.AgentReply("ok", "", Map.of()));
+
+        assertTrue(result.succeeded(), result.errorMessage());
+        JsonNode prompts = result.nodeExecutions().stream()
+                .filter(record -> "agent-1".equals(record.nodeId()))
+                .findFirst().orElseThrow().inputs().path("prompt_messages");
+        assertEquals(1, prompts.size());
+        assertEquals("user", prompts.get(0).path("role").asText());
+        assertEquals("请处理 问题，密钥 ***", prompts.get(0).path("text").asText());
+    }
+
     @Test
     void missingAgentIdFailsWithoutCallingExpert() throws Exception {
         AtomicInteger calls = new AtomicInteger();

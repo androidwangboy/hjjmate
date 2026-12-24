@@ -5088,6 +5088,10 @@ export default {
     nodeInputs: 'Inputs',
     nodeOutputs: 'Outputs',
     nodeError: 'Error',
+    // 修改人:祝奔；时间：2026-12-24T06:32:42.085Z；修改原因/内容：运行详情展示 LLM 节点系统/用户/助手提示词标签；代码来源：AI生成
+    systemPrompt: 'System prompt',
+    userPrompt: 'User prompt',
+    assistantPrompt: 'Assistant prompt',
     clearTrace: 'Clear run marks',
     unnamed: '(Untitled)',
     listEmpty: 'No Dify workflow yet. Create one or import a DSL to begin.',
