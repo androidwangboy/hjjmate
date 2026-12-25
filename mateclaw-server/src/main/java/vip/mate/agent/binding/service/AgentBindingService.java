@@ -100,6 +100,14 @@ public class AgentBindingService implements AgentBindingResolver {
      */
     private final AcpSkillBridge acpSkillBridge;
 
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新增专家与 Dify 工作流单选绑定所需的 Mapper 与环检测器；字段注入以保持原构造器兼容既有单测；代码来源：AI生成
+    @Autowired(required = false)
+    private vip.mate.agent.binding.repository.AgentDifyWorkflowBindingMapper difyWorkflowBindingMapper;
+    @Autowired(required = false)
+    private vip.mate.workflow.dify.repository.DifyWorkflowMapper difyWorkflowMapper;
+    @Autowired(required = false)
+    private vip.mate.workflow.dify.service.DifyWorkflowCycleDetector difyWorkflowCycleDetector;
+
     @Autowired
     public AgentBindingService(AgentSkillBindingMapper skillBindingMapper,
                                AgentToolBindingMapper toolBindingMapper,
@@ -1194,5 +1202,65 @@ public class AgentBindingService implements AgentBindingResolver {
         update.setId(agentId);
         update.setWikiDisabled(false);
         agentMapper.updateById(update);
+    }
+
+    // ==================== Dify Workflow Binding (single) ====================
+
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新增专家绑定的单个 Dify 工作流查询；代码来源：AI生成
+    /** 返回专家当前绑定的 Dify 工作流 id，未绑定返回 null。 */
+    public Long getBoundWorkflowId(Long agentId) {
+        if (agentId == null) return null;
+        var rows = difyWorkflowBindingMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<vip.mate.agent.binding.model.AgentDifyWorkflowBinding>()
+                        .eq(vip.mate.agent.binding.model.AgentDifyWorkflowBinding::getAgentId, agentId)
+                        .and(w -> w.isNull(vip.mate.agent.binding.model.AgentDifyWorkflowBinding::getDeleted)
+                                .or().eq(vip.mate.agent.binding.model.AgentDifyWorkflowBinding::getDeleted, 0)));
+        return rows.isEmpty() ? null : rows.get(0).getWorkflowId();
+    }
+
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：单选覆盖绑定 Dify 工作流，绑定前校验工作区归属与递归环；代码来源：AI生成
+    /**
+     * 单选覆盖绑定 Dify 工作流；{@code workflowId == null} 表示清空绑定。
+     * 绑定前校验工作区归属，并用 {@link DifyWorkflowCycleDetector} 预演环，
+     * 若形成死循环则抛出带完整环路径的异常，拒绝本次绑定。
+     */
+    public void setWorkflowBinding(Long agentId, Long workflowId) {
+        if (agentId == null) {
+            throw new IllegalArgumentException("专家 id 不能为空");
+        }
+        AgentEntity agent = agentMapper.selectById(agentId);
+        if (agent == null) {
+            throw new IllegalArgumentException("专家不存在: " + agentId);
+        }
+        long workspaceId = agent.getWorkspaceId() != null ? agent.getWorkspaceId() : 1L;
+
+        if (workflowId != null) {
+            vip.mate.workflow.dify.model.DifyWorkflowEntity workflow = difyWorkflowMapper.selectById(workflowId);
+            if (workflow == null || workflow.getDeleted() != null && workflow.getDeleted() != 0
+                    || workflow.getWorkspaceId() == null || !workflow.getWorkspaceId().equals(workspaceId)) {
+                throw new IllegalArgumentException("Dify 工作流不存在或不属于当前工作区: " + workflowId);
+            }
+            // 修改人:祝奔；时间：2026-12-25T02:45:00.000Z；修改原因/内容：仅允许绑定已发布的工作流（正式运行只执行发布快照），未发布草稿拒绝绑定；代码来源：AI生成
+            if (workflow.getLatestRevisionId() == null) {
+                throw new IllegalArgumentException("无法绑定工作流「" + (workflow.getName() != null ? workflow.getName() : workflowId)
+                        + "」：该工作流尚未发布，请先在工作流画布发布后再绑定");
+            }
+            String cycle = difyWorkflowCycleDetector.detectOnBind(workspaceId, agentId, workflowId);
+            if (cycle != null) {
+                throw new IllegalStateException("无法绑定工作流：将形成专家-工作流循环调用 " + cycle);
+            }
+        }
+
+        difyWorkflowBindingMapper.delete(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<vip.mate.agent.binding.model.AgentDifyWorkflowBinding>()
+                        .eq(vip.mate.agent.binding.model.AgentDifyWorkflowBinding::getAgentId, agentId));
+        if (workflowId != null) {
+            vip.mate.agent.binding.model.AgentDifyWorkflowBinding row =
+                    new vip.mate.agent.binding.model.AgentDifyWorkflowBinding();
+            row.setAgentId(agentId);
+            row.setWorkflowId(workflowId);
+            row.setDeleted(0);
+            difyWorkflowBindingMapper.insert(row);
+        }
     }
 }

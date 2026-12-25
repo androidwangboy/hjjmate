@@ -1498,6 +1498,11 @@ export const agentBindingApi = {
     http.put(`/agents/${agentId}/kbs`, kbIds),
   // 修改人:祝奔；时间：2026-11-16T14:09:29.021Z；修改原因/内容：新增查询 Agent 已绑定数据源关系列表接口；代码来源：AI生成
   listDatasources: (agentId: string | number) => http.get(`/agents/${agentId}/datasources`),
+  // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新增专家绑定的单个 Dify 工作流查询与单选设置接口；代码来源：AI生成
+  // 修改人:祝奔；时间：2026-12-25T02:30:00.000Z；修改原因/内容：以对象包装 workflowId 发送，避免 axios 对标量 body 使用 form-urlencoded；代码来源：AI生成
+  getWorkflow: (agentId: string | number) => http.get(`/agents/${agentId}/workflow`),
+  setWorkflow: (agentId: string | number, workflowId: string | number | null) =>
+    http.put(`/agents/${agentId}/workflow`, { workflowId: workflowId ?? null }),
 }
 
 // ==================== Dashboard ====================

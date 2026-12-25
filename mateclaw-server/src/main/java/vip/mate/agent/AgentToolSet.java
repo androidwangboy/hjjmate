@@ -165,6 +165,21 @@ public class AgentToolSet {
         return rebuild(filtered);
     }
 
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新增追加单个动态 ToolCallback 的方法，供专家绑定工作流工具注入；代码来源：AI生成
+    /**
+     * 追加一个动态构建的 ToolCallback（如专家绑定的工作流工具），返回新的工具集。
+     * 同名时以新回调覆盖，且始终排在列表末尾，不改变既有内置工具的顺序。
+     */
+    public AgentToolSet withAdditionalCallback(ToolCallback extra) {
+        if (extra == null || extra.getToolDefinition() == null) {
+            return this;
+        }
+        List<ToolCallback> merged = new ArrayList<>(callbacks);
+        merged.removeIf(cb -> cb.getToolDefinition().name().equals(extra.getToolDefinition().name()));
+        merged.add(extra);
+        return rebuild(merged);
+    }
+
     /**
      * 获取所有 ToolCallback
      */

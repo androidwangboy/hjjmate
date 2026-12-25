@@ -88,6 +88,8 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
     private final DifyMcpPort mcpPort;
     // 修改人:祝奔；时间：2026-12-14T13:39:11.719Z；修改原因/内容：注入事务管理器，用短事务拆分运行准备与结果落盘，避免长事务挂在流式执行上；代码来源：AI生成
     private final PlatformTransactionManager transactionManager;
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：注入专家-工作流递归环检测器，供 compileDraft 给出环诊断；代码来源：AI生成
+    private final DifyWorkflowCycleDetector cycleDetector;
 
     private record PreparedRun(DifyWorkflowRunEntity run, DifyRunContext context) {
     }
@@ -286,6 +288,15 @@ public class DefaultDifyWorkflowService implements DifyWorkflowService {
                 validateModelMappings(workflowGraph, workspaceId, diagnostics);
                 // 修改人:祝奔；时间：2026-12-17T04:46:41.455Z；修改原因/内容：编译诊断按 nodeId 回填节点标题，前端与日志可直接展示可读名称；代码来源：AI生成
                 diagnostics = fillNodeTitles(diagnostics, collectNodeTitles(workflowGraph));
+                // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：编译草稿时检测专家-工作流递归环，以 WARNING 给出环路径但不阻断调试；代码来源：AI生成
+                String cycle = cycleDetector.detectCycleFrom(workspaceId, id, entity.getDraftJson());
+                if (cycle != null) {
+                    diagnostics.add(new DifyImportDiagnostic(
+                            DifyImportDiagnostic.Severity.WARNING,
+                            DifyImportDiagnostic.DIFY_WORKFLOW_CYCLE,
+                            null, "agent", "agent_id",
+                            "检测到专家-工作流循环调用：" + cycle + "，运行将形成死循环"));
+                }
             }
             return new DifyImportResult(
                     entity.getDraftJson(), entity.getName(), entity.getMode(),

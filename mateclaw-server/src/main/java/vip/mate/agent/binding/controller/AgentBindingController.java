@@ -6,6 +6,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import vip.mate.agent.AgentService;
 import vip.mate.agent.binding.model.AgentProviderPreference;
+// 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新增专家绑定的单个 Dify 工作流返回类型；代码来源：AI生成
+import vip.mate.agent.binding.model.AgentDifyWorkflowBinding;
 import vip.mate.llm.routing.ProviderModelRef;
 import vip.mate.agent.binding.model.AgentSkillBinding;
 import vip.mate.agent.binding.model.AgentToolBinding;
@@ -161,6 +163,56 @@ public class AgentBindingController {
         int count = kbIds == null ? 0 : kbIds.size();
         auditEventService.record("UPDATE", "AGENT_WIKI_KB", String.valueOf(agentId),
                 "kbs=" + count, null);
+        return R.ok();
+    }
+
+    // ==================== Dify Workflow Binding (single) ====================
+
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新增专家绑定的单个 Dify 工作流查询与单选设置端点，成环时返回无法绑定原因；代码来源：AI生成
+    @Operation(summary = "获取 Agent 绑定的单个 Dify 工作流")
+    @GetMapping("/workflow")
+    @RequireWorkspaceRole("viewer")
+    public R<AgentDifyWorkflowBinding> getWorkflow(@PathVariable Long agentId,
+                                                   @RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId) {
+        verifyAgentWorkspace(agentId, workspaceId);
+        Long workflowId = bindingService.getBoundWorkflowId(agentId);
+        if (workflowId == null) {
+            return R.ok(null);
+        }
+        AgentDifyWorkflowBinding row = new AgentDifyWorkflowBinding();
+        row.setAgentId(agentId);
+        row.setWorkflowId(workflowId);
+        return R.ok(row);
+    }
+
+    // 修改人:祝奔；时间：2026-12-25T02:30:00.000Z；修改原因/内容：端点改为接收 {workflowId} 对象，兼容 axios JSON 请求体并保留雪花 ID 字符串精度；代码来源：AI生成
+    @Operation(summary = "设置 Agent 绑定的单个 Dify 工作流（替换为单选，null 表示清空；成环时拒绝）")
+    @PutMapping("/workflow")
+    @RequireWorkspaceRole("member")
+    public R<Void> setWorkflow(@PathVariable Long agentId,
+                               @RequestBody(required = false) Map<String, Object> body,
+                               @RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId) {
+        verifyAgentWorkspace(agentId, workspaceId);
+        Object raw = body == null ? null : body.get("workflowId");
+        Long workflowId = null;
+        if (raw != null && !(raw instanceof String s && s.isBlank())) {
+            try {
+                // 字符串按 Long 解析，避免 JSON 数字在前端丢失雪花 ID 精度
+                workflowId = Long.parseLong(String.valueOf(raw));
+            } catch (NumberFormatException e) {
+                return R.fail(400, "工作流 ID 无效: " + raw);
+            }
+        }
+        try {
+            bindingService.setWorkflowBinding(agentId, workflowId);
+        } catch (IllegalStateException cycle) {
+            return R.fail(400, cycle.getMessage());
+        } catch (IllegalArgumentException invalid) {
+            return R.fail(400, invalid.getMessage());
+        }
+        agentService.invalidateAgentCache(agentId);
+        auditEventService.record("UPDATE", "AGENT_DIFY_WORKFLOW", String.valueOf(agentId),
+                "workflowId=" + workflowId, null);
         return R.ok();
     }
 

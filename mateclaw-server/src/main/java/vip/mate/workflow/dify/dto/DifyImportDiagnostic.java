@@ -33,6 +33,8 @@ public record DifyImportDiagnostic(
     public static final String MCP_TOOL_MAPPING_MISSING = "DIFY_MCP_TOOL_MAPPING_MISSING";
     public static final String UNKNOWN_VARIABLE = "DIFY_UNKNOWN_VARIABLE";
     public static final String INVALID_SCHEMA = "DIFY_INVALID_SCHEMA";
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新增专家-工作流循环调用编译诊断码；代码来源：AI生成
+    public static final String DIFY_WORKFLOW_CYCLE = "DIFY_WORKFLOW_CYCLE";
 
     public DifyImportDiagnostic {
         Objects.requireNonNull(severity, "severity");

@@ -70,6 +70,11 @@ public class ChatController {
     private final vip.mate.workspace.core.service.ChatUploadLocationResolver uploadLocationResolver;
     private final vip.mate.tool.document.preview.OfficePreviewService officePreviewService;
     private final ConversationInputQueueStore inputQueue;
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：注入 Dify 审批服务与工作流工具常量，支持对话 /approve /deny 结算绑定工作流审批单；字段注入以保持原构造器兼容既有单测；代码来源：AI生成
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private vip.mate.workflow.dify.service.DifyApprovalService difyApprovalService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private vip.mate.workflow.dify.service.BoundDifyWorkflowTool boundDifyWorkflowTool;
 
     @org.springframework.beans.factory.annotation.Autowired
     private ConversationTurnGate turnGate = new ConversationTurnGate();
@@ -228,6 +233,15 @@ public class ChatController {
         boolean isDenyCommand = "/deny".equals(normalizedMsg) || "deny".equals(normalizedMsg);
 
         if (isApprovalCommand || isDenyCommand) {
+            // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：dify: 前缀审批单由 DifyApprovalService 结算并续跑绑定工作流，事件走对话 SSE；代码来源：AI生成
+            String pendingId = request.getPendingApprovalId();
+            if (pendingId != null && boundDifyWorkflowTool != null
+                    && difyApprovalService != null
+                    && pendingId.startsWith(boundDifyWorkflowTool.APPROVAL_ID_PREFIX)) {
+                return handleDifyApproval(emitter, conversationId, username,
+                        workspaceId != null ? workspaceId : 1L,
+                        pendingId, isApprovalCommand, request.getMessage(), setupPermit);
+            }
             PendingApproval pending = findRequestedPendingApproval(
                     conversationId, request.getPendingApprovalId());
             if (pending == null) {
@@ -1730,6 +1744,108 @@ public class ChatController {
                 persistStatus,
                 hasQueuedInput(conversationId),
                 approvalService.findPendingByConversation(conversationId) != null);
+    }
+
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：处理对话 /approve /deny 命中绑定工作流审批单：结算收件箱状态、续跑工作流并把节点/正文事件桥接到对话 SSE；代码来源：AI生成
+    private SseEmitter handleDifyApproval(SseEmitter emitter, String conversationId, String username,
+                                          Long workspaceId, String pendingApprovalId, boolean approve,
+                                          String comment, AutoCloseable setupPermit) {
+        String pauseIdText = pendingApprovalId.substring(boundDifyWorkflowTool.APPROVAL_ID_PREFIX.length());
+        long pauseId;
+        try {
+            pauseId = Long.parseLong(pauseIdText);
+        } catch (NumberFormatException e) {
+            sendErrorDoneAndComplete(emitter, "审批单号无效: " + pendingApprovalId);
+            return emitter;
+        }
+        String decision = approve ? "APPROVE" : "REJECT";
+        vip.mate.workflow.dify.service.DifyApprovalService.DifyDecisionContext decisionCtx;
+        try {
+            decisionCtx = difyApprovalService.decide(workspaceId, username, pauseId,
+                    new vip.mate.workflow.dify.api.dto.DifyApprovalRequest(null, decision, comment));
+        } catch (Exception e) {
+            sendErrorDoneAndComplete(emitter, e.getMessage() != null ? e.getMessage() : "审批结算失败");
+            return emitter;
+        }
+
+        streamTracker.register(conversationId);
+        try {
+            setupPermit.close();
+        } catch (Exception ignored) {
+        }
+        streamTracker.bindRunMeta(conversationId, null, username);
+        registerEmitterCallbacks(emitter, conversationId);
+        streamTracker.attach(conversationId, emitter);
+        AtomicBoolean emitterDone = new AtomicBoolean(false);
+
+        sseExecutor.execute(() -> {
+            AtomicBoolean finalized = new AtomicBoolean(false);
+            try {
+                broadcastEvent(conversationId, "tool_approval_resolved", Map.of(
+                        "pendingId", pendingApprovalId,
+                        "decision", approve ? "approved" : "denied",
+                        "timestamp", System.currentTimeMillis()));
+                vip.mate.workflow.dify.stream.DifyNodeEventSink sink =
+                        difyApprovalSink(conversationId);
+                var result = difyApprovalService.resume(decisionCtx, sink);
+                String output = result.outputJson() == null ? "" : result.outputJson();
+                if (!finalized.compareAndSet(false, true)) return;
+                if (output.isBlank()) {
+                    output = approve ? "审批通过，工作流已继续完成。" : "已驳回该审批。";
+                }
+                MessageEntity saved = conversationService.saveMessage(conversationId, "assistant", output);
+                broadcastEvent(conversationId, "message_complete", Map.of(
+                        "status", "completed", "hasThinking", false, "hasContent", !output.isBlank()));
+                broadcastEvent(conversationId, "done", buildDonePayload(
+                        conversationId, "completed", saved, 0, 0,
+                        isAssistantPersisted(saved), conversationService.getMessageCount(conversationId)));
+            } catch (Exception e) {
+                log.error("[ChatController] Dify approval resume error: pauseId={}, err={}", pauseId, e.getMessage());
+                if (!finalized.compareAndSet(false, true)) return;
+                broadcastEvent(conversationId, "error", buildErrorPayload(
+                        conversationId, e.getMessage() != null ? e.getMessage() : "审批续跑失败", null));
+            } finally {
+                ChatStreamTracker.CompletionResult cr = streamTracker.completeAndConsumeIfLast(conversationId);
+                if (cr.allDone()) {
+                    conversationService.updateStreamStatus(conversationId, "idle");
+                    completeEmitterQuietly(emitter, emitterDone);
+                }
+            }
+        });
+        return emitter;
+    }
+
+    /** 把 Dify 审批续跑的节点/正文事件桥接到对话 SSE。 */
+    private vip.mate.workflow.dify.stream.DifyNodeEventSink difyApprovalSink(String conversationId) {
+        return new vip.mate.workflow.dify.stream.DifyNodeEventSink() {
+            @Override
+            public void nodeStart(String nodeId, String nodeType, String title) {
+                broadcastEvent(conversationId, vip.mate.workflow.dify.stream.DifyStreamEventNames.NODE_START,
+                        Map.of("nodeId", nodeId, "nodeType", nodeType, "title", title));
+            }
+
+            @Override
+            public void nodeComplete(String nodeId, String nodeType, String status, long elapsedMs,
+                                     String errorMessage) {
+                broadcastEvent(conversationId, vip.mate.workflow.dify.stream.DifyStreamEventNames.NODE_COMPLETE,
+                        Map.of("nodeId", nodeId, "nodeType", nodeType, "status", status, "elapsedMs", elapsedMs));
+            }
+
+            @Override
+            public void contentDelta(String nodeId, String delta) {
+                broadcastEvent(conversationId, "content_delta", Map.of("delta", delta));
+            }
+
+            @Override
+            public void thinkingDelta(String nodeId, String delta) {
+                broadcastEvent(conversationId, "thinking_delta", Map.of("delta", delta));
+            }
+
+            @Override
+            public boolean isStopRequested() {
+                return streamTracker.isStopRequested(conversationId);
+            }
+        };
     }
 
     private PendingApproval findRequestedPendingApproval(String conversationId, String pendingApprovalId) {

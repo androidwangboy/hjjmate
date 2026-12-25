@@ -55,6 +55,16 @@ public class ToolRegistry {
     private final Object enabledToolSetLock = new Object();
     private volatile AgentToolSet enabledToolSetCache;
 
+    // 修改人:祝奔；时间：2026-12-25T02:45:00.000Z；修改原因/内容：新增动态工具名注册表，供按专家/运行时注入的 ToolCallback 声明其工具名，使技能依赖扫描可识别；代码来源：AI生成
+    private final Set<String> dynamicToolNames = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** 注册一个运行时动态注入的工具名（如专家绑定的工作流工具），供技能依赖扫描识别。 */
+    public void registerDynamicToolName(String toolName) {
+        if (toolName != null && !toolName.isBlank()) {
+            dynamicToolNames.add(toolName);
+        }
+    }
+
     /** A tool entry registered by a plugin */
     public record PluginToolEntry(ToolCallback callback, Supplier<Boolean> availabilityCheck) {}
 
@@ -370,9 +380,12 @@ public class ToolRegistry {
      * </ul>
      * Returning the union lets {@link vip.mate.skill.runtime.SkillDependencyChecker}
      * accept whichever convention a skill happens to declare.
+     * 修改人:祝奔；时间：2026-12-25T02:45:00.000Z；修改原因/内容：并入动态注入的工具名，使技能依赖扫描能识别按专家注入的工具；代码来源：AI生成
      */
     public Set<String> availableFunctionNames() {
-        return getEnabledToolSet().allNames();
+        Set<String> all = new java.util.LinkedHashSet<>(getEnabledToolSet().allNames());
+        all.addAll(dynamicToolNames);
+        return all;
     }
 
     /**

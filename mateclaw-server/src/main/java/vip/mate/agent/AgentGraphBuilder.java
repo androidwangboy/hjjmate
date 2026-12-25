@@ -164,6 +164,11 @@ public class AgentGraphBuilder {
      */
     private final vip.mate.approval.grant.service.ApprovalGrantResolver approvalGrantResolver;
 
+    // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：按专家绑定的 Dify 工作流注入动态工具；@Lazy 打破 tool→DifyWorkflowService→DifyAgentPort→AgentService 的循环依赖；代码来源：AI生成
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private vip.mate.workflow.dify.service.BoundDifyWorkflowTool boundDifyWorkflowTool;
+
     /** Conversation→workspaceId lookup cache; see {@link #approvalGrantResolver}. */
     private final vip.mate.approval.grant.WorkspaceLookupCache workspaceLookupCache;
 
@@ -315,6 +320,13 @@ public class AgentGraphBuilder {
         // global default); non-null (possibly empty) = explicit allowlist.
         Set<String> boundTools = agentBindingService.getEffectiveToolNames(entity.getId());
         toolSet = toolSet.withAllowedToolsOnly(boundTools); // null = 全局默认
+
+        // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：在白名单过滤之后追加该专家绑定的单个 Dify 工作流工具，避免被白名单裁掉；代码来源：AI生成
+        Long boundWorkflowId = agentBindingService.getBoundWorkflowId(entity.getId());
+        if (boundWorkflowId != null && boundDifyWorkflowTool != null) {
+            toolSet = toolSet.withAdditionalCallback(
+                    boundDifyWorkflowTool.buildCallback(entity.getId(), boundWorkflowId));
+        }
 
         // Resolve the base model with the precedence: per-conversation pin >
         // per-Agent model override > global default. resolveRuntimeBaseModel

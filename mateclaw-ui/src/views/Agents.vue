@@ -280,6 +280,11 @@
               {{ t('agents.tabs.datasource', '数据源') }}
               <span v-if="selectedDatasourceIds.length" class="tab-badge">{{ selectedDatasourceIds.length }}</span>
             </button>
+            <!-- 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新增工作流 Tab，单选绑定一个 Dify 工作流；代码来源：AI生成 -->
+            <button v-if="editingAgent" class="modal-tab" :class="{ active: modalTab === 'workflow' }" @click="modalTab = 'workflow'">
+              {{ t('agents.tabs.workflow', '工作流') }}
+              <span v-if="selectedDifyWorkflowId" class="tab-badge">1</span>
+            </button>
           </div>
 
           <!-- Basic Tab -->
@@ -804,6 +809,76 @@
               </div>
             </template>
           </div>
+
+          <!-- 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：工作流单选绑定面板，绑定时服务端做递归环校验；代码来源：AI生成 -->
+          <div v-if="modalTab === 'workflow'" class="binding-tab">
+            <div class="binding-intro">
+              <span class="binding-intro__kicker">{{ t('agents.binding.workflowKicker', '可调用的工作流') }}</span>
+              <p class="binding-intro__tagline">{{ t('agents.binding.workflowTagline', '为专家绑定一个 Dify 工作流，对话中可调用该工作流；留空表示不绑定。') }}</p>
+            </div>
+            <!-- 修改人:祝奔；时间：2026-12-25T02:45:00.000Z；修改原因/内容：补充「仅可绑定已发布工作流」提示；代码来源：AI生成 -->
+            <p class="binding-hint">{{ t('agents.binding.workflowHint', '仅可绑定已发布的工作流；若绑定会与工作流内专家节点形成循环调用，将拒绝绑定并提示环路径。') }}</p>
+            <div v-if="availableDifyWorkflows.length === 0" class="binding-empty">{{ t('agents.binding.noWorkflows', '暂无可用工作流') }}</div>
+            <template v-else>
+              <div class="binding-search">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input v-model="difyWorkflowBindingSearch" :placeholder="t('agents.binding.searchWorkflows', '搜索工作流')" />
+              </div>
+              <!-- 修改人:祝奔；时间：2026-12-25T07:08:34.720Z；修改原因/内容：单选切换统一走 onDifyWorkflowSelect 以清除绑定失败提示；代码来源：AI生成 -->
+              <label class="binding-item" :class="{ selected: selectedDifyWorkflowId === '' }">
+                <input
+                  type="radio"
+                  class="binding-checkbox"
+                  name="dify-workflow-binding"
+                  value=""
+                  :checked="selectedDifyWorkflowId === ''"
+                  @change="onDifyWorkflowSelect('')"
+                />
+                <span class="binding-icon">∅</span>
+                <div class="binding-info">
+                  <span class="binding-name">{{ t('agents.binding.noWorkflowBound', '不绑定工作流') }}</span>
+                </div>
+              </label>
+              <div v-if="filteredAvailableDifyWorkflows.length === 0" class="binding-empty binding-empty--compact">{{ t('agents.binding.noMatchingWorkflows', '没有匹配的工作流') }}</div>
+              <div v-else class="binding-list">
+                <!-- 修改人:祝奔；时间：2026-12-25T02:45:00.000Z；修改原因/内容：未发布工作流禁用单选，不允许绑定；代码来源：AI生成 -->
+                <label
+                  v-for="wf in filteredAvailableDifyWorkflows"
+                  :key="wf.id"
+                  class="binding-item"
+                  :class="{
+                    selected: selectedDifyWorkflowId === String(wf.id),
+                    'binding-item--unavailable': !wf.latestRevisionId,
+                    'binding-item--error': Boolean(workflowBindError) && selectedDifyWorkflowId === String(wf.id),
+                  }"
+                  :title="!wf.latestRevisionId ? t('agents.binding.workflowUnpublishedTooltip', '请先在工作流画布发布后再绑定') : wf.name"
+                >
+                  <input
+                    type="radio"
+                    class="binding-checkbox"
+                    name="dify-workflow-binding"
+                    :value="String(wf.id)"
+                    :checked="selectedDifyWorkflowId === String(wf.id)"
+                    :disabled="!wf.latestRevisionId"
+                    @change="onDifyWorkflowSelect(String(wf.id))"
+                  />
+                  <span class="binding-icon">🔀</span>
+                  <div class="binding-info">
+                    <span class="binding-name">{{ wf.name }}</span>
+                    <!-- 修改人:祝奔；时间：2026-12-25T07:08:34.720Z；修改原因/内容：绑定失败时在所选工作流行以警告色显示原因；代码来源：AI生成 -->
+                    <span v-if="workflowBindError && selectedDifyWorkflowId === String(wf.id)" class="binding-error-reason">
+                      ⚠ {{ workflowBindError }}
+                    </span>
+                    <span v-else-if="wf.description" class="binding-desc">{{ wf.description?.slice(0, 80) }}</span>
+                  </div>
+                  <span v-if="wf.latestRevisionId" class="binding-version">{{ t('agents.binding.workflowPublished', '已发布') }}</span>
+                  <span v-else class="binding-unavailable-badge">{{ t('agents.binding.workflowDraft', '未发布') }}</span>
+                </label>
+              </div>
+            </template>
+          </div>
         </div>
         <div class="modal-footer">
           <button class="btn-secondary" @click="closeModal">{{ t('common.cancel') }}</button>
@@ -823,7 +898,8 @@ import { useI18n } from 'vue-i18n'
 import { mcToast } from '@/composables/useMcToast'
 import { mcConfirm } from '@/components/common/useConfirm'
 // 修改人:祝奔；时间：2026-11-16T14:09:29.021Z；修改原因/内容：引入数据源 API 供专家编辑页加载可用数据源列表；代码来源：AI生成
-import { agentApi, agentApiManagement, agentBindingApi, datasourceApi, modelApi, skillApi, toolApi, templateApi, liveApi, wikiApi } from '@/api/index'
+// 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：引入 difyWorkflowApi 供专家编辑页加载可绑定工作流列表；代码来源：AI生成
+import { agentApi, agentApiManagement, agentBindingApi, datasourceApi, difyWorkflowApi, modelApi, skillApi, toolApi, templateApi, liveApi, wikiApi } from '@/api/index'
 import type { Agent } from '@/types/index'
 import { parseAgentsLiveRoute, type AgentsView } from '@/composables/agentsLiveRouteState'
 import {
@@ -858,7 +934,7 @@ const activeTags = ref<string[]>([])
 const showModal = ref(false)
 const editingAgent = ref<Agent | null>(null)
 // 修改人:祝奔；时间：2026-11-16T14:09:29.021Z；修改原因/内容：modalTab 联合类型增加 datasource；代码来源：AI生成
-const modalTab = ref<'basic' | 'skills' | 'tools' | 'providers' | 'wiki' | 'api' | 'datasource'>('basic')
+const modalTab = ref<'basic' | 'skills' | 'tools' | 'providers' | 'wiki' | 'api' | 'datasource' | 'workflow'>('basic')
 const apiPublication = ref<any | null>(null)
 /** RFC-090 §9.2 调整 B — Tool picker is an Advanced bypass; collapsed by
  *  default but stays open as soon as the agent has any direct tool
@@ -1029,6 +1105,22 @@ const datasourceBindingSearch = ref('')
 const filteredAvailableDatasources = computed(() =>
   filterAgentBindingItems(availableDatasources.value, datasourceBindingSearch.value)
 )
+
+// 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新增专家单选绑定 Dify 工作流的状态与过滤列表；代码来源：AI生成
+const availableDifyWorkflows = ref<any[]>([])
+const selectedDifyWorkflowId = ref<string | ''>('')
+const difyWorkflowBindingSearch = ref('')
+// 修改人:祝奔；时间：2026-12-25T07:08:34.720Z；修改原因/内容：记录工作流绑定失败原因，用于在所选行以警告色提示；代码来源：AI生成
+const workflowBindError = ref('')
+const filteredAvailableDifyWorkflows = computed(() =>
+  filterAgentBindingItems(availableDifyWorkflows.value, difyWorkflowBindingSearch.value)
+)
+
+// 修改人:祝奔；时间：2026-12-25T07:08:34.720Z；修改原因/内容：切换工作流选择时清除上一次绑定失败提示；代码来源：AI生成
+function onDifyWorkflowSelect(id: string) {
+  selectedDifyWorkflowId.value = id
+  workflowBindError.value = ''
+}
 
 function onDatasourceToggle(id: string | number, event: Event) {
   const sid = String(id)
@@ -1431,6 +1523,12 @@ function openBlankCreateModal() {
   availableDatasources.value = []
   selectedDatasourceIds.value = []
   datasourceBindingSearch.value = ''
+  // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：新建专家时重置工作流绑定状态；代码来源：AI生成
+  // 修改人:祝奔；时间：2026-12-25T07:08:34.720Z；修改原因/内容：重置工作流绑定失败提示；代码来源：AI生成
+  availableDifyWorkflows.value = []
+  selectedDifyWorkflowId.value = ''
+  difyWorkflowBindingSearch.value = ''
+  workflowBindError.value = ''
   apiPublication.value = null
   showModal.value = true
 }
@@ -1625,6 +1723,28 @@ async function openEditModal(agent: Agent) {
   } catch {
     mcToast.error(t('agents.binding.datasourceLoadFailed', '加载数据源列表失败'))
   }
+
+  // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：编辑专家时并行加载可用工作流与已绑定工作流，回填单选状态；代码来源：AI生成
+  try {
+    const workspaceId = localStorage.getItem('mc-workspace-id') || ''
+    const [wfRes, wfBindRes]: any = await Promise.all([
+      difyWorkflowApi.list(workspaceId),
+      agentBindingApi.getWorkflow(agent.id),
+    ])
+    const availableWfs = (wfRes.data || []) as any[]
+    availableDifyWorkflows.value = availableWfs
+    // 修改人:祝奔；时间：2026-12-25T02:45:00.000Z；修改原因/内容：仅回填已发布的工作流，避免已绑定但被取消发布的工作流落入禁用项；代码来源：AI生成
+    const publishedWfIds = new Set(availableWfs.filter((wf: any) => wf.latestRevisionId).map((wf: any) => String(wf.id)))
+    const boundId = wfBindRes.data?.workflowId
+    selectedDifyWorkflowId.value = boundId != null && publishedWfIds.has(String(boundId))
+      ? String(boundId)
+      : ''
+    difyWorkflowBindingSearch.value = ''
+    // 修改人:祝奔；时间：2026-12-25T07:08:34.720Z；修改原因/内容：编辑专家回填时清除上一次绑定失败提示；代码来源：AI生成
+    workflowBindError.value = ''
+  } catch {
+    mcToast.error(t('agents.binding.workflowLoadFailed', '加载工作流列表失败'))
+  }
 }
 
 function closeModal() {
@@ -1640,6 +1760,12 @@ function closeModal() {
   availableDatasources.value = []
   selectedDatasourceIds.value = []
   datasourceBindingSearch.value = ''
+  // 修改人:祝奔；时间：2026-12-25T01:45:09.264Z；修改原因/内容：关闭弹窗时清理工作流选择状态；代码来源：AI生成
+  // 修改人:祝奔；时间：2026-12-25T07:08:34.720Z；修改原因/内容：关闭弹窗时清理工作流绑定失败提示；代码来源：AI生成
+  availableDifyWorkflows.value = []
+  selectedDifyWorkflowId.value = ''
+  difyWorkflowBindingSearch.value = ''
+  workflowBindError.value = ''
 }
 
 async function saveAgent() {
@@ -1714,6 +1840,15 @@ async function saveAgent() {
         } catch {
           // Reload failure on top of binding failure: best effort, stop here.
         }
+        return
+      }
+      // 修改人:祝奔；时间：2026-12-25T07:08:34.720Z；修改原因/内容：工作流绑定单独捕获，失败时停留在工作流 Tab 并在所选行显示无法绑定原因，不刷新表单跳回基本信息；代码来源：AI生成
+      try {
+        await agentBindingApi.setWorkflow(agentId, selectedDifyWorkflowId.value || null)
+        workflowBindError.value = ''
+      } catch (workflowError: any) {
+        workflowBindError.value = workflowError?.message || t('agents.messages.saveFailed')
+        mcToast.error(workflowBindError.value)
         return
       }
     }
@@ -2223,6 +2358,13 @@ html.dark .seg-count.warn {
 }
 .binding-item:hover { border-color: var(--mc-primary-light, rgba(217,119,87,0.3)); background: var(--mc-bg-elevated); }
 .binding-item.selected { border-color: var(--mc-primary); background: rgba(217,119,87,0.04); }
+/* 修改人:祝奔；时间：2026-12-25T02:45:00.000Z；修改原因/内容：未发布工作流置灰且不可点选；代码来源：AI生成 */
+.binding-item--unavailable { opacity: 0.5; cursor: not-allowed; }
+.binding-item--unavailable:hover { border-color: var(--mc-border-light); background: var(--mc-bg); }
+/* 修改人:祝奔；时间：2026-12-25T07:08:34.720Z；修改原因/内容：绑定失败的工作流行以警告色高亮并显示原因；代码来源：AI生成 */
+.binding-item--error { border-color: var(--mc-warning, #e67e22); background: rgba(230, 126, 34, 0.06); }
+.binding-item--error:hover { border-color: var(--mc-warning, #e67e22); }
+.binding-error-reason { font-size: 12px; line-height: 1.4; color: var(--mc-warning, #c86a10); white-space: normal; word-break: break-word; }
 .binding-checkbox { flex-shrink: 0; accent-color: var(--mc-primary); width: 16px; height: 16px; }
 .binding-icon { font-size: 20px; flex-shrink: 0; }
 .binding-info { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
