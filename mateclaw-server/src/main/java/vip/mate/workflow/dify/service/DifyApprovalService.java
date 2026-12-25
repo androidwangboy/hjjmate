@@ -35,7 +35,10 @@ import vip.mate.workflow.runtime.PayloadStore;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 // 修改人:祝奔；时间：2026-12-17T10:20:08.505Z；修改原因/内容：R5 可靠投递需要并发去重集合与后台扫描；代码来源：AI生成
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -288,6 +291,45 @@ public class DifyApprovalService {
             return DifyRunStates.PAUSE_REJECTED;
         }
         return null;
+    }
+
+    // 修改人:祝奔；时间：2026-12-25T08:00:41.297Z；修改原因/内容：按会话查 Dify 收件箱待审批，供 /chat/{conversationId}/pending-approvals hydration 合并，避免前端反向对齐把 dify: 审批误判 expired；代码来源：AI生成
+    /**
+     * 查询指定会话下、当前用户有权审批的 Dify PENDING 待办，字段与原生 tool approval
+     * 对齐（{@code pendingId = "dify:" + pauseId}），供前端 hydration 使用。
+     */
+    public List<Map<String, Object>> listPendingByConversation(long workspaceId, String username,
+                                                               String conversationId) {
+        if (conversationId == null || conversationId.isBlank() || username == null || username.isBlank()) {
+            return List.of();
+        }
+        List<DifyPauseStateEntity> pauses = pauseMapper.selectList(
+                new LambdaQueryWrapper<DifyPauseStateEntity>()
+                        .eq(DifyPauseStateEntity::getWorkspaceId, workspaceId)
+                        .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_PENDING)
+                        .orderByDesc(DifyPauseStateEntity::getPausedAt));
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (DifyPauseStateEntity pause : pauses) {
+            if (!DifyRunStates.PAUSE_PENDING.equals(pause.getStatus())) continue;
+            if (!isApprover(pause, username)) continue;
+            DifyWorkflowRunEntity run = runMapper.selectById(pause.getRunId());
+            if (run == null || !conversationId.equals(run.getConversationId())) continue;
+            DifyWorkflowEntity workflow = run.getWorkflowId() == null
+                    ? null : workflowMapper.selectById(run.getWorkflowId());
+            String toolName = workflow != null && workflow.getName() != null && !workflow.getName().isBlank()
+                    ? workflow.getName()
+                    : "Dify 工作流";
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("pendingId", "dify:" + pause.getId());
+            entry.put("conversationId", conversationId);
+            entry.put("toolName", toolName);
+            entry.put("toolArguments", "");
+            entry.put("reason", "工作流「" + toolName + "」等待人工审批");
+            entry.put("status", "pending");
+            entry.put("createdAt", pause.getPausedAt() != null ? pause.getPausedAt().toString() : null);
+            out.add(entry);
+        }
+        return out;
     }
 
     private boolean isApprover(DifyPauseStateEntity pause, String username) {

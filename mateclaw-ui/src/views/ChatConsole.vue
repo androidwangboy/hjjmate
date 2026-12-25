@@ -847,6 +847,10 @@ const {
           && meta.reason !== 'error') {
         await refreshCurrentConversationMessages(meta.conversationId)
       }
+      // 修改人:祝奔；时间：2026-12-25T08:47:54.780Z；修改原因/内容：每轮对话结束后按服务端待审批记录对齐审批卡片，防止 SSE 事件丢失或消息刷新导致审批按钮不显示；代码来源：AI生成
+      // 放在消息刷新之后执行，避免 DB 快照覆盖掉刚对齐的 pendingApproval 状态；
+      // awaiting_approval / interrupted / error 分支同样需要对齐以补齐或清理过期审批卡片。
+      await hydratePendingApprovals(meta.conversationId)
     }
   },
 })
@@ -1785,6 +1789,102 @@ function syncRouteState() {
   router.replace({ path: '/chat', query })
 }
 
+// 修改人:祝奔；时间：2026-12-25T08:47:54.780Z；修改原因/内容：将待审批 hydration 抽为公共函数，供切换会话与每轮对话结束后复用，按服务端待审批记录对齐审批卡片，防止审批按钮不显示；代码来源：AI生成
+/**
+ * Hydrate pending approvals from the server (ApprovalController.getPendingApprovals)
+ * into the local message list's metadata.pendingApproval.
+ *
+ * Two-way reconciliation between the server's pending list and each
+ * message's metadata.pendingApproval:
+ *   1. Forward — server pending → align onto the message that already
+ *      carries the same pendingId (so multi-pending convs don't have
+ *      every banner overwrite the same row); fallback to last assistant
+ *      only when no message has that id yet.
+ *   2. Reverse — local message metadata still says pending_approval but
+ *      the server no longer lists that pendingId → flip to 'expired'
+ *      locally. This closes the GC/timeout loop without requiring an
+ *      extra server-side broadcast: the next refresh sees a clean state.
+ *
+ * Called on conversation switch (page refresh recovery) and after every
+ * stream end so an approval banner missed by the SSE event stream still
+ * shows up as soon as the turn finishes.
+ */
+async function hydratePendingApprovals(conversationId: string) {
+  if (!conversationId || isEphemeralConversation(conversationId)) return
+  try {
+    const approvalRes: any = await chatApi.getPendingApprovals(conversationId)
+    // Stale guard：await 返回后确认仍是当前会话，否则丢弃
+    if (currentConversationId.value !== conversationId) return
+    const pendingApprovals: any[] = approvalRes.data || []
+
+    // Index existing messages by their embedded pendingId (assistant only).
+    const indexById = new Map<string, Message>()
+    for (const m of messages.value) {
+      if (m.role !== 'assistant') continue
+      const pid = (m as any).metadata?.pendingApproval?.pendingId
+      if (typeof pid === 'string' && pid) indexById.set(pid, m)
+    }
+
+    // Forward direction: align server-known pending onto its owning message.
+    for (const pa of pendingApprovals) {
+      const enriched = {
+        pendingId: pa.pendingId,
+        toolName: pa.toolName,
+        arguments: pa.toolArguments,
+        reason: pa.reason,
+        status: 'pending_approval' as const,
+        findings: pa.findingsJson ? JSON.parse(pa.findingsJson) : undefined,
+        maxSeverity: pa.maxSeverity || undefined,
+        summary: pa.summary || undefined,
+      }
+      const target = indexById.get(pa.pendingId)
+      if (target) {
+        (target as any).metadata = {
+          ...(target as any).metadata,
+          currentPhase: 'awaiting_approval',
+          pendingApproval: enriched,
+        }
+      } else {
+        // Fallback: no message in the loaded history claims this pendingId
+        // (typical when the assistant message hasn't been persisted yet —
+        // e.g., approval fired before doOnComplete). Append to the last
+        // assistant; same as pre-RFC behavior, but logged so a regression
+        // where multiple unmatched pendings collide is observable.
+        const assistantMessages = messages.value.filter(m => m.role === 'assistant')
+        const lastAssistant = assistantMessages[assistantMessages.length - 1]
+        if (lastAssistant) {
+          console.warn('[hydrate] pendingId %s has no owning message — falling back to last assistant', pa.pendingId)
+          ;(lastAssistant as any).metadata = {
+            ...(lastAssistant as any).metadata,
+            currentPhase: 'awaiting_approval',
+            pendingApproval: enriched,
+          }
+        }
+      }
+    }
+
+    // Reverse direction: any local pending_approval whose pendingId is not
+    // in the server's list got resolved (timeout / consume) without a UI
+    // event — flip to expired so MessageBubble hides the banner.
+    const serverIds = new Set<string>(pendingApprovals.map((p: any) => p.pendingId))
+    for (const m of messages.value) {
+      if (m.role !== 'assistant') continue
+      const meta = (m as any).metadata
+      const local = meta?.pendingApproval
+      if (local?.status === 'pending_approval'
+          && local.pendingId
+          && !serverIds.has(local.pendingId)) {
+        (m as any).metadata = {
+          ...meta,
+          pendingApproval: { ...local, status: 'expired' },
+        }
+      }
+    }
+  } catch {
+    // hydration 失败不影响正常使用
+  }
+}
+
 async function selectConversation(conv: Conversation, routeAgentId = '') {
   if (isMobile.value) convPanelOpen.value = false
   // 切换到不同会话：只清理本地 UI/SSE（resetForNewConversation 会 stream.disconnect + 清变量），
@@ -1850,88 +1950,7 @@ async function selectConversation(conv: Conversation, routeAgentId = '') {
     }
 
     // Hydrate pending approvals：恢复刷新后丢失的审批卡片（RFC-067 §4.9）
-    //
-    // Two-way reconciliation between the server's pending list and each
-    // message's metadata.pendingApproval:
-    //   1. Forward — server pending → align onto the message that already
-    //      carries the same pendingId (so multi-pending convs don't have
-    //      every banner overwrite the same row); fallback to last assistant
-    //      only when no message has that id yet.
-    //   2. Reverse — local message metadata still says pending_approval but
-    //      the server no longer lists that pendingId → flip to 'expired'
-    //      locally. This closes the GC/timeout loop without requiring an
-    //      extra server-side broadcast: the next refresh sees a clean state.
-    try {
-      const approvalRes: any = await chatApi.getPendingApprovals(requestedConvId)
-      if (currentConversationId.value !== requestedConvId) return
-      const pendingApprovals: any[] = approvalRes.data || []
-
-      // Index existing messages by their embedded pendingId (assistant only).
-      const indexById = new Map<string, Message>()
-      for (const m of messages.value) {
-        if (m.role !== 'assistant') continue
-        const pid = (m as any).metadata?.pendingApproval?.pendingId
-        if (typeof pid === 'string' && pid) indexById.set(pid, m)
-      }
-
-      // Forward direction: align server-known pending onto its owning message.
-      for (const pa of pendingApprovals) {
-        const enriched = {
-          pendingId: pa.pendingId,
-          toolName: pa.toolName,
-          arguments: pa.toolArguments,
-          reason: pa.reason,
-          status: 'pending_approval' as const,
-          findings: pa.findingsJson ? JSON.parse(pa.findingsJson) : undefined,
-          maxSeverity: pa.maxSeverity || undefined,
-          summary: pa.summary || undefined,
-        }
-        const target = indexById.get(pa.pendingId)
-        if (target) {
-          (target as any).metadata = {
-            ...(target as any).metadata,
-            currentPhase: 'awaiting_approval',
-            pendingApproval: enriched,
-          }
-        } else {
-          // Fallback: no message in the loaded history claims this pendingId
-          // (typical when the assistant message hasn't been persisted yet —
-          // e.g., approval fired before doOnComplete). Append to the last
-          // assistant; same as pre-RFC behavior, but logged so a regression
-          // where multiple unmatched pendings collide is observable.
-          const assistantMessages = messages.value.filter(m => m.role === 'assistant')
-          const lastAssistant = assistantMessages[assistantMessages.length - 1]
-          if (lastAssistant) {
-            console.warn('[hydrate] pendingId %s has no owning message — falling back to last assistant', pa.pendingId)
-            ;(lastAssistant as any).metadata = {
-              ...(lastAssistant as any).metadata,
-              currentPhase: 'awaiting_approval',
-              pendingApproval: enriched,
-            }
-          }
-        }
-      }
-
-      // Reverse direction: any local pending_approval whose pendingId is not
-      // in the server's list got resolved (timeout / consume) without a UI
-      // event — flip to expired so MessageBubble hides the banner.
-      const serverIds = new Set<string>(pendingApprovals.map((p: any) => p.pendingId))
-      for (const m of messages.value) {
-        if (m.role !== 'assistant') continue
-        const meta = (m as any).metadata
-        const local = meta?.pendingApproval
-        if (local?.status === 'pending_approval'
-            && local.pendingId
-            && !serverIds.has(local.pendingId)) {
-          (m as any).metadata = {
-            ...meta,
-            pendingApproval: { ...local, status: 'expired' },
-          }
-        }
-      }
-    } catch {
-      // hydration 失败不影响正常使用
-    }
+    await hydratePendingApprovals(requestedConvId)
 
     if (currentConversationId.value === requestedConvId && resume.shouldReconnectStream) {
       await reconnectStream(requestedConvId)

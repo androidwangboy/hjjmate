@@ -36,6 +36,10 @@ public class ApprovalController {
     private final ApprovalWorkflowService approvalService;
     private final ConversationService conversationService;
 
+    // 修改人:祝奔；时间：2026-12-25T08:00:41.297Z；修改原因/内容：合并 Dify 收件箱待审批到 hydration 端点；字段注入以保持原构造器兼容；代码来源：AI生成
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private vip.mate.workflow.dify.service.DifyApprovalService difyApprovalService;
+
     /**
      * Hydration query for page refresh: returns every pending approval still
      * waiting in the conversation. The frontend uses this to rebuild the
@@ -45,6 +49,7 @@ public class ApprovalController {
     @GetMapping("/{conversationId}/pending-approvals")
     public R<List<Map<String, Object>>> getPendingApprovals(
             @PathVariable String conversationId,
+            @RequestHeader(value = "X-Workspace-Id", required = false) Long workspaceId,
             Authentication auth) {
 
         if (auth == null) {
@@ -56,7 +61,13 @@ public class ApprovalController {
             return R.fail(403, "无权访问该会话");
         }
 
-        List<Map<String, Object>> pending = approvalService.getPendingByConversation(conversationId);
+        List<Map<String, Object>> pending = new java.util.ArrayList<>(
+                approvalService.getPendingByConversation(conversationId));
+        // 修改人:祝奔；时间：2026-12-25T08:00:41.297Z；修改原因/内容：并入 Dify 收件箱中该会话的待审批，使前端 hydration 的 serverIds 包含 dify: 单号，避免反向对齐误判 expired；代码来源：AI生成
+        if (difyApprovalService != null) {
+            pending.addAll(difyApprovalService.listPendingByConversation(
+                    workspaceId != null ? workspaceId : 1L, username, conversationId));
+        }
         return R.ok(pending);
     }
 }
