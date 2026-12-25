@@ -10,6 +10,8 @@ import org.springframework.web.bind.annotation.*;
 import vip.mate.common.result.R;
 import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.team.service.TeamWorkerConversationGovernanceService;
+// 修改人:祝奔；时间：2026-12-25T10:22:02.684Z；修改原因/内容：会话回退时取消该会话未审批的 Dify 待审批记录；代码来源：AI生成
+import vip.mate.workflow.dify.service.DifyApprovalService;
 import vip.mate.workspace.conversation.ConversationService;
 import vip.mate.workspace.conversation.vo.ConversationVO;
 import vip.mate.workspace.conversation.vo.MessageVO;
@@ -34,6 +36,8 @@ public class ConversationController {
     private final ConversationService conversationService;
     private final ChatStreamTracker streamTracker;
     private final TeamWorkerConversationGovernanceService teamWorkerGovernanceService;
+    // 修改人:祝奔；时间：2026-12-25T10:22:02.684Z；修改原因/内容：会话回退时取消该会话未审批的 Dify 待审批记录；代码来源：AI生成
+    private final DifyApprovalService difyApprovalService;
 
     /**
      * 获取当前用户的会话列表
@@ -150,6 +154,7 @@ public class ConversationController {
             return R.fail(403, "无权操作该会话");
         }
         conversationService.deleteConversation(conversationId);
+        difyApprovalService.cancelPendingByConversation(conversationId);
         return R.ok();
     }
 
@@ -247,6 +252,7 @@ public class ConversationController {
                 continue;
             }
             conversationService.deleteConversation(conversationId);
+            difyApprovalService.cancelPendingByConversation(conversationId);
             deleted++;
         }
         return R.ok(deleted);
@@ -273,6 +279,8 @@ public class ConversationController {
         if (result == null) {
             return R.fail(404, "消息不存在或不属于该会话");
         }
+        // 修改人:祝奔；时间：2026-12-25T10:22:02.684Z；修改原因/内容：消息回退/撤回后按 conversation_id 取消该会话未审批的 Dify 待审批记录，避免前端 hydration 残留失效审批卡片；代码来源：AI生成
+        difyApprovalService.cancelPendingByConversation(conversationId);
         return R.ok(result);
     }
 

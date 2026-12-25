@@ -1976,7 +1976,8 @@ export const difyWorkflowApi = {
     http.post<string>(`/dify/workflows/revisions/${revisionId}/export`),
   exportDsl: (id: number) => http.post<string>(`/dify/workflows/${id}/export`),
   // 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批列表、详情与决策接口；代码来源：AI生成
-  listApprovals: (params?: { status?: string; startDate?: string; endDate?: string; page?: number; size?: number }) =>
+  // 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：待审批列表支持按流程 id（workflowId）过滤；代码来源：AI生成
+  listApprovals: (params?: { workflowId?: number; status?: string; startDate?: string; endDate?: string; page?: number; size?: number }) =>
     http.get<DifyApprovalPage>('/dify/workflows/approvals', { params }),
   getApproval: (pauseId: string) =>
     http.get<DifyApprovalDetail>(`/dify/workflows/approvals/${pauseId}`),

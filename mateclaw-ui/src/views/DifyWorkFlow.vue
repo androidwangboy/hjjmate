@@ -102,7 +102,7 @@
                     v-if="pendingApprovalCount(wf)"
                     class="card-approval-badge"
                     :title="t('difyWorkflow.cardApprovalBadge', { count: pendingApprovalCount(wf) })"
-                    @click.stop="openWorkflowApprovals()"
+                    @click.stop="openWorkflowApprovals(wf)"
                   >
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
                     {{ pendingApprovalCount(wf) > 99 ? '99+' : pendingApprovalCount(wf) }}
@@ -182,7 +182,8 @@
                 <!-- 修改人:祝奔；时间：2026-12-14T09:22:16.000Z；修改原因/内容：画布顶部增加版本历史入口；代码来源：AI生成 -->
                 <button class="btn-ghost" :disabled="busy" @click="openVersionHistory()">{{ t('difyWorkflow.versionHistory') }}</button>
                 <!-- 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：画布顶部增加人工审批待办入口；代码来源：AI生成 -->
-                <button class="btn-ghost" @click="openApprovals">{{ t('difyWorkflow.approvals') }}</button>
+                <!-- 修改人:祝奔；时间：2026-12-25T10:49:19.186Z；修改原因/内容：画布顶部审核入口按当前打开的工作流 id 过滤待审批；代码来源：AI生成 -->
+                <button class="btn-ghost" @click="openApprovals(selected?.id ?? null, selected?.name ?? '')">{{ t('difyWorkflow.approvals') }}</button>
               </div>
             </header>
 
@@ -807,6 +808,7 @@
             size="small"
             @change="onApprovalDateChange"
           />
+          
           <button class="btn-ghost" :disabled="approvalLoading" @click="void loadApprovals()">{{ t('difyWorkflow.refresh') }}</button>
         </div>
         <div class="approval-body">
@@ -1533,6 +1535,9 @@ const approvalTotal = ref(0)
 const approvalPage = ref(1)
 const approvalSize = ref(15)
 const approvalDateRange = ref<[string, string]>(defaultApprovalDateRange())
+// 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：审批弹框支持按流程 id 过滤（空表示查全部工作流）；代码来源：AI生成
+const approvalWorkflowId = ref<number | null>(null)
+const approvalWorkflowName = ref('')
 const approvalSelectedId = ref<string | null>(null)
 const approvalDetail = ref<DifyApprovalDetail | null>(null)
 const approvalComment = ref('')
@@ -2799,7 +2804,10 @@ function approvalStatusClass(row: { status?: string | null; decision?: string | 
   return 'pending'
 }
 
-function openApprovals() {
+// 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：审批弹框支持按流程 id 过滤，workflowId 为空时查全部工作流；代码来源：AI生成
+function openApprovals(workflowId: number | null = null, workflowName = '') {
+  approvalWorkflowId.value = workflowId
+  approvalWorkflowName.value = workflowName
   approvalPage.value = 1
   approvalDateRange.value = defaultApprovalDateRange()
   approvalSelectedId.value = null
@@ -2839,8 +2847,9 @@ function pendingApprovalCount(wf: DifyWorkflowSummary): number {
 }
 
 // 修改人:祝奔；时间：2026-12-16T02:12:15.564Z；修改原因/内容：点击卡片待审批气泡直接打开审批弹框，不进入编辑器；代码来源：AI生成
-function openWorkflowApprovals() {
-  openApprovals()
+// 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：点击工作流卡片待审批气泡时按该流程 id 过滤待审批列表；代码来源：AI生成
+function openWorkflowApprovals(wf: DifyWorkflowSummary) {
+  openApprovals(wf.id, wf.name)
 }
 
 async function loadApprovals() {
@@ -2848,6 +2857,8 @@ async function loadApprovals() {
   try {
     const [startDate, endDate] = approvalDateRange.value ?? []
     const res = await difyWorkflowApi.listApprovals({
+      // 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：按流程 id 过滤待审批查询；代码来源：AI生成
+      workflowId: approvalWorkflowId.value ?? undefined,
       startDate, endDate, page: approvalPage.value, size: approvalSize.value,
     })
     approvalRows.value = res.data?.records ?? []
@@ -4788,6 +4799,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 /* 修改人:祝奔；时间：2026-12-15T03:10:25.075Z；修改原因/内容：人工审批弹框：工具栏、待办列表、详情与状态徽标样式；代码来源：AI生成 */
 .approval-modal { width: min(1000px, 94vw); }
 .approval-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 12px 8px; }
+/* 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：审批流程过滤标签样式；代码来源：AI生成 */
+.approval-workflow-filter { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--mc-primary); border-radius: 999px; background: var(--mc-primary-bg); color: var(--mc-primary); font-size: 12px; }
 .approval-body { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 12px; max-height: 70vh; }
 .approval-list { display: flex; flex-direction: column; gap: 6px; min-height: 200px; max-height: 70vh; overflow: auto; padding-right: 4px; }
 .approval-row { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px 10px; border: 1px solid var(--mc-border-light); border-radius: 8px; background: var(--mc-bg-elevated); color: var(--mc-text-primary); cursor: pointer; text-align: left; font-family: inherit; }

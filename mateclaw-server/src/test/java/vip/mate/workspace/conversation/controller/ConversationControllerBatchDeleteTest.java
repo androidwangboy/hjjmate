@@ -9,6 +9,8 @@ import org.springframework.security.core.Authentication;
 import vip.mate.channel.web.ChatStreamTracker;
 import vip.mate.common.result.R;
 import vip.mate.team.service.TeamWorkerConversationGovernanceService;
+// 修改人:祝奔；时间：2026-12-25T10:22:02.684Z；修改原因/内容：适配 ConversationController 新增 DifyApprovalService 构造器参数；代码来源：AI生成
+import vip.mate.workflow.dify.service.DifyApprovalService;
 import vip.mate.workspace.conversation.ConversationService;
 
 import java.util.ArrayList;
@@ -27,13 +29,15 @@ class ConversationControllerBatchDeleteTest {
     @Mock private ConversationService conversationService;
     @Mock private ChatStreamTracker streamTracker;
     @Mock private TeamWorkerConversationGovernanceService teamWorkerGovernanceService;
+    // 修改人:祝奔；时间：2026-12-25T10:22:02.684Z；修改原因/内容：适配 ConversationController 新增 DifyApprovalService 构造器参数；代码来源：AI生成
+    @Mock private DifyApprovalService difyApprovalService;
     @Mock private Authentication authentication;
 
     private ConversationController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new ConversationController(conversationService, streamTracker, teamWorkerGovernanceService);
+        controller = new ConversationController(conversationService, streamTracker, teamWorkerGovernanceService, difyApprovalService);
         when(authentication.getName()).thenReturn("alice");
     }
 

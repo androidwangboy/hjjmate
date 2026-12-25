@@ -346,6 +346,8 @@ public class DifyWorkflowController {
     @RequireWorkspaceRole("viewer")
     public R<Map<String, Object>> listApprovals(@RequestHeader("X-Workspace-Id") long workspaceId,
                                                 Authentication auth,
+                                                // 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：待审批列表支持按流程 id（workflowId）过滤查询；代码来源：AI生成
+                                                @RequestParam(required = false) Long workflowId,
                                                 @RequestParam(required = false) String status,
                                                 @RequestParam(required = false)
                                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
@@ -355,7 +357,8 @@ public class DifyWorkflowController {
                                                 @RequestParam(defaultValue = "15") int size) {
         String username = auth == null ? null : auth.getName();
         IPage<DifyApprovalSummary> result = approvalService.listInbox(
-                workspaceId, username, status, startDate, endDate, page, size);
+                // 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：将 workflowId 透传至待审批查询；代码来源：AI生成
+                workspaceId, workflowId, username, status, startDate, endDate, page, size);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("records", result.getRecords());
         data.put("total", result.getTotal());

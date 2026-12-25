@@ -12,6 +12,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+// 修改人:祝奔；时间：2026-12-25T10:22:02.684Z；修改原因/内容：会话回退取消 Dify 待审批需事务注解；代码来源：AI生成
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import vip.mate.workflow.dify.api.dto.DifyApprovalDetail;
@@ -88,12 +90,15 @@ public class DifyApprovalService {
                                       DifyWorkflowRunEntity run, DifyPauseStateEntity pause, boolean settled) {
     }
 
-    /** 待当前用户审批的分页列表；status 为空表示仅 PENDING，否则按指定状态过滤。默认倒序。 */
-    public IPage<DifyApprovalSummary> listInbox(long workspaceId, String username, String status,
+    /** 待当前用户审批的分页列表；status 为空表示仅 PENDING，否则按指定状态过滤。默认倒序。workflowId 非空时按流程过滤。 */
+    // 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：待审批列表增加按流程 id（workflowId）过滤；代码来源：AI生成
+    public IPage<DifyApprovalSummary> listInbox(long workspaceId, Long workflowId, String username, String status,
                                                  LocalDate startDate, LocalDate endDate, int page, int size) {
         String effectiveStatus = status == null || status.isBlank() ? DifyRunStates.PAUSE_PENDING : status;
         LambdaQueryWrapper<DifyPauseStateEntity> query = new LambdaQueryWrapper<DifyPauseStateEntity>()
                 .eq(DifyPauseStateEntity::getWorkspaceId, workspaceId)
+                // 修改人:祝奔；时间：2026-12-25T10:30:39.041Z；修改原因/内容：按流程 id 过滤未审批暂停行；代码来源：AI生成
+                .eq(workflowId != null, DifyPauseStateEntity::getWorkflowId, workflowId)
                 .eq(DifyPauseStateEntity::getStatus, effectiveStatus)
                 .and(w -> w.isNull(DifyPauseStateEntity::getApprover)
                         .or().eq(DifyPauseStateEntity::getApprover, "")
@@ -330,6 +335,56 @@ public class DifyApprovalService {
             out.add(entry);
         }
         return out;
+    }
+
+    // 修改人:祝奔；时间：2026-12-25T10:22:02.684Z；修改原因/内容：会话回退/撤回时按 conversation_id 取消未审批的 Dify 暂停行并中止对应运行，避免残留可审批的僵尸待办；代码来源：AI生成
+    /**
+     * 按会话取消所有处于 PENDING 的 Dify 人工审批暂停行，并把对应运行置为 ABORTED、清空 pauseRef。
+     * 供会话回退/消息撤回调用，避免已被回退的消息仍残留可审批的待办卡片。
+     *
+     * @return 实际取消的暂停行数量
+     */
+    @Transactional
+    public int cancelPendingByConversation(String conversationId) {
+        if (conversationId == null || conversationId.isBlank()) {
+            return 0;
+        }
+        List<DifyWorkflowRunEntity> runs = runMapper.selectList(new LambdaQueryWrapper<DifyWorkflowRunEntity>()
+                .eq(DifyWorkflowRunEntity::getConversationId, conversationId));
+        if (runs.isEmpty()) {
+            return 0;
+        }
+        List<Long> runIds = runs.stream().map(DifyWorkflowRunEntity::getId).toList();
+        List<DifyPauseStateEntity> pauses = pauseMapper.selectList(new LambdaQueryWrapper<DifyPauseStateEntity>()
+                .in(DifyPauseStateEntity::getRunId, runIds)
+                .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_PENDING));
+        if (pauses.isEmpty()) {
+            return 0;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        int cancelled = 0;
+        for (DifyPauseStateEntity pause : pauses) {
+            int affected = pauseMapper.update(new LambdaUpdateWrapper<DifyPauseStateEntity>()
+                    .eq(DifyPauseStateEntity::getId, pause.getId())
+                    .eq(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_PENDING)
+                    .set(DifyPauseStateEntity::getStatus, DifyRunStates.PAUSE_CANCELLED)
+                    .set(DifyPauseStateEntity::getResumedAt, now));
+            if (affected == 0) {
+                continue;
+            }
+            // 同步中止对应运行并清 pauseRef，避免 WAITING_APPROVAL 僵尸运行被扫描器再次处理。
+            runMapper.update(new LambdaUpdateWrapper<DifyWorkflowRunEntity>()
+                    .eq(DifyWorkflowRunEntity::getId, pause.getRunId())
+                    .eq(DifyWorkflowRunEntity::getState, DifyRunStates.WAITING_APPROVAL)
+                    .set(DifyWorkflowRunEntity::getState, DifyRunStates.ABORTED)
+                    .set(DifyWorkflowRunEntity::getCompletedAt, now)
+                    .set(DifyWorkflowRunEntity::getPauseRef, null));
+            cancelled++;
+        }
+        if (cancelled > 0) {
+            log.info("[Dify] 会话回退取消待审批: conversationId={}, cancelled={}", conversationId, cancelled);
+        }
+        return cancelled;
     }
 
     private boolean isApprover(DifyPauseStateEntity pause, String username) {
