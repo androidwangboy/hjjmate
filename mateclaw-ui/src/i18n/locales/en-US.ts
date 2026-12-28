@@ -1979,11 +1979,14 @@ export default {
         ip: 'IP',
       },
     },
+    // 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：新增工作区成员搜索占位与无匹配结果文案；代码来源：AI生成
     members: {
       title: 'Workspace Members',
       desc: 'Manage members and roles for the current workspace.',
       addMember: 'Add Member',
       noMembers: 'No members found.',
+      noResults: 'No matching members.',
+      searchPlaceholder: 'Search username or nickname…',
       loading: 'Loading...',
       columns: {
         user: 'User',

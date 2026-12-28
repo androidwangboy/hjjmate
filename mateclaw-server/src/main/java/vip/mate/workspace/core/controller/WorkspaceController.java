@@ -1,6 +1,7 @@
 package vip.mate.workspace.core.controller;
 
 import cn.hutool.core.collection.CollUtil;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +24,7 @@ import vip.mate.workspace.core.service.WorkspaceService;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 工作区管理接口
@@ -91,33 +93,71 @@ public class WorkspaceController {
 
     // ==================== 成员管理 ====================
 
-    @Operation(summary = "获取工作区成员列表")
+    // 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：listMembers 支持分页（每页默认 20 条）及按用户名/昵称模糊查询；未传分页参数时保持原列表行为以兼容既有调用方；代码来源：AI生成
+    @Operation(summary = "获取工作区成员列表（支持分页及用户名/昵称模糊查询）")
     @GetMapping("/{id}/members")
-    public R<List<WorkspaceMemberEntity>> listMembers(@PathVariable Long id, Authentication auth) {
+    public R<?> listMembers(@PathVariable Long id,
+                            @RequestParam(required = false) Integer page,
+                            @RequestParam(required = false) Integer size,
+                            @RequestParam(required = false) String keyword,
+                            Authentication auth) {
         UserEntity currentUser = resolveUser(auth);
         if (!isGlobalAdmin(currentUser)) {
             workspaceService.requirePermission(id, currentUser.getId(), "viewer");
         }
-        List<WorkspaceMemberEntity> members = workspaceService.listMembers(id);
-        // 填充用户名/昵称
+        boolean hasKeyword = keyword != null && !keyword.isBlank();
+        // 未传分页/查询参数时保持原有全量列表行为（兼容内部调用方）
+        if (page == null && size == null && !hasKeyword) {
+            return R.ok(enrichMembers(id, workspaceService.listMembers(id), auth));
+        }
+        int boundedPage = Math.max(page == null ? 1 : page, 1);
+        int boundedSize = Math.min(Math.max(size == null ? 20 : size, 1), 200);
+        List<Long> matchedUserIds = hasKeyword ? authService.findUserIdsByKeyword(keyword) : null;
+        IPage<WorkspaceMemberEntity> memberPage = workspaceService.pageMembers(id, boundedPage, boundedSize, matchedUserIds);
+        enrichMembers(id, memberPage.getRecords(), auth);
+        return R.ok(memberPage);
+    }
+
+    // 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：抽取成员信息回填逻辑，改为批量查询用户并按需缓存工作区专家列表，避免 N+1 查询；代码来源：AI生成
+    private List<WorkspaceMemberEntity> enrichMembers(Long workspaceId, List<WorkspaceMemberEntity> members, Authentication auth) {
+        if (members == null || members.isEmpty()) {
+            return members;
+        }
+        List<Long> userIds = members.stream()
+                .map(WorkspaceMemberEntity::getUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, UserEntity> userMap = authService.findUsersByIds(userIds);
+        List<AgentEntity> workspaceAgents = null;
         for (WorkspaceMemberEntity m : members) {
-            UserEntity user = authService.findById(m.getUserId());
+            if (m.getUserId() == null) {
+                continue;
+            }
+            UserEntity user = userMap.get(m.getUserId());
             if (user != null) {
                 m.setUsername(user.getUsername());
                 m.setNickname(user.getNickname());
 
                 List<UserPrimissionEntity> userPrimissionEntities = authService.findPermission(m.getUserId());
-                if (CollUtil.isNotEmpty(userPrimissionEntities)){
-                    List<Long> agentIds = userPrimissionEntities.stream().filter(s -> s != null && s.getAgentId() != null).map(s -> s.getAgentId()).distinct().toList();
-                    List<AgentEntity> agentEntities = agentService.listAgentsByWorkspace(id, true, auth);
-                    if (CollUtil.isNotEmpty(agentEntities)){
-                        agentEntities = agentEntities.stream().filter(s-> s != null && agentIds.contains(s.getId())).toList();
+                if (CollUtil.isNotEmpty(userPrimissionEntities)) {
+                    List<Long> agentIds = userPrimissionEntities.stream()
+                            .filter(s -> s != null && s.getAgentId() != null)
+                            .map(UserPrimissionEntity::getAgentId)
+                            .distinct()
+                            .toList();
+                    if (workspaceAgents == null) {
+                        workspaceAgents = agentService.listAgentsByWorkspace(workspaceId, true, auth);
                     }
+                    List<AgentEntity> agentEntities = CollUtil.isEmpty(workspaceAgents) ? List.of()
+                            : workspaceAgents.stream()
+                                    .filter(s -> s != null && agentIds.contains(s.getId()))
+                                    .toList();
                     m.setAgents(agentEntities);
                 }
             }
         }
-        return R.ok(members);
+        return members;
     }
 
     @Operation(summary = "添加工作区成员")

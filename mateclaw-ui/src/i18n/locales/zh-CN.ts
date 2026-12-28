@@ -1822,11 +1822,14 @@ export default {
         ip: 'IP',
       },
     },
+    // 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：新增工作区成员搜索占位与无匹配结果文案；代码来源：AI生成
     members: {
       title: '工作区成员',
       desc: '管理当前工作区的成员和角色。',
       addMember: '添加成员',
       noMembers: '暂无成员。',
+      noResults: '没有匹配的成员。',
+      searchPlaceholder: '搜索用户名或昵称…',
       loading: '加载中...',
       columns: {
         user: '用户',

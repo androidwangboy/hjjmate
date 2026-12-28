@@ -5,18 +5,41 @@
         <h2 class="section-title">{{ t('security.members.title') }}</h2>
         <p class="section-desc">{{ t('security.members.desc') }}</p>
       </div>
-      <button class="btn-primary" @click="openAddDialog">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-        </svg>
-        {{ t('security.members.addMember') }}
-      </button>
+      <!-- 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：新增按用户名或昵称模糊查询的搜索框；代码来源：AI生成 -->
+      <div class="header-actions">
+        <div class="member-search-box">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input
+            v-model="searchText"
+            type="text"
+            class="member-search-input"
+            :placeholder="t('security.members.searchPlaceholder')"
+          />
+          <button
+            v-if="searchText"
+            type="button"
+            class="member-search-clear"
+            :title="t('security.members.actions.cancel')"
+            @click="searchText = ''"
+          >&times;</button>
+        </div>
+        <button class="btn-primary" @click="openAddDialog">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+          {{ t('security.members.addMember') }}
+        </button>
+      </div>
     </div>
 
     <!-- Members Table -->
     <div class="rules-table-wrapper">
       <div v-if="loading" class="empty-state">{{ t('security.members.loading') }}</div>
-      <div v-else-if="members.length === 0" class="empty-state">{{ t('security.members.noMembers') }}</div>
+      <div v-else-if="members.length === 0" class="empty-state">
+        {{ searchText.trim() ? t('security.members.noResults') : t('security.members.noMembers') }}
+      </div>
       <table v-else class="rules-table">
         <thead>
           <tr>
@@ -116,6 +139,17 @@
       </table>
     </div>
 
+    <!-- 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：新增成员列表分页控件，每页 20 条；代码来源：AI生成 -->
+    <div v-if="total > 0" class="members-pagination-row">
+      <McPagination
+        v-model:page="currentPage"
+        v-model:size="pageSize"
+        :total="total"
+        :sizes="[20]"
+        @change="onPagerChange"
+      />
+    </div>
+
     <!-- Add Member Dialog -->
     <Teleport to="body">
       <div v-if="showAddDialog" class="modal-overlay">
@@ -203,11 +237,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mcToast } from '@/composables/useMcToast'
 import { workspaceTeamApi, agentApi } from '@/api/index'
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore'
+import McPagination from '@/components/common/McPagination.vue'
 import type { Agent } from "@/types";
 
 const { t } = useI18n()
@@ -226,6 +261,24 @@ interface Member {
 const store = useWorkspaceStore()
 const members = ref<Member[]>([])
 const loading = ref(false)
+// 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：新增成员分页状态与用户名/昵称模糊查询关键字；代码来源：AI生成
+const currentPage = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const searchText = ref('')
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(searchText, () => {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    currentPage.value = 1
+    fetchMembers()
+  }, 300)
+})
+
+function onPagerChange() {
+  fetchMembers()
+}
 const showAddDialog = ref(false)
 const agents = ref<Agent[]>([])
 const agentSelectOpen = ref(false)
@@ -251,6 +304,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', onDocMouseDown)
+  if (searchTimer) clearTimeout(searchTimer)
 })
 
 function onDocMouseDown(e: MouseEvent) {
@@ -323,13 +377,28 @@ function agentName(id: string | number) {
   return agents.value.find((a) => String(a.id) === s)?.name || agentNameFallback[s] || s
 }
 
+// 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：fetchMembers 传入分页与模糊查询参数，解析分页结果并兼容旧版数组响应；代码来源：AI生成
 async function fetchMembers() {
   const wsId = store.currentWorkspaceId
   if (!wsId) return
   loading.value = true
   try {
-    const res: any = await workspaceTeamApi.listMembers(wsId)
-    members.value = res.data || []
+    const res: any = await workspaceTeamApi.listMembers(wsId, {
+      page: currentPage.value,
+      size: pageSize.value,
+      keyword: searchText.value.trim() || undefined,
+    })
+    const data = res.data
+    const list: any[] = Array.isArray(data) ? data : (Array.isArray(data?.records) ? data.records : [])
+    members.value = list
+    total.value = Array.isArray(data) ? list.length : (Number(data?.total) || 0)
+    // 删除成员后当前页可能超出总页数，回退至最后一页重新加载
+    const maxPage = Math.max(1, Math.ceil(total.value / pageSize.value))
+    if (currentPage.value > maxPage) {
+      currentPage.value = maxPage
+      await fetchMembers()
+      return
+    }
     for (const m of members.value) {
       memberAgents[m.id] = normalizeAgentIds(m.agents, agentNameFallback)
     }
@@ -362,6 +431,7 @@ async function addMember() {
     mcToast.success(t('security.members.messages.addSuccess'))
     showAddDialog.value = false
     Object.assign(newMemberForm, defaultForm())
+    currentPage.value = 1
     fetchMembers()
   } catch (e: any) {
     mcToast.error(e?.msg || e?.message || t('security.members.messages.addFailed'))
@@ -600,5 +670,57 @@ function formatDate(dateStr: string) {
 
 .rules-table tbody tr:last-child td:last-child {
   border-bottom-right-radius: 10px;
+}
+
+/* 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：新增搜索框与分页行样式；代码来源：AI生成 */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.member-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--mc-border);
+  border-radius: 6px;
+  background: var(--mc-bg);
+  color: var(--mc-text-tertiary);
+}
+
+.member-search-box:focus-within {
+  border-color: var(--mc-primary, #D97757);
+}
+
+.member-search-input {
+  width: 190px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--mc-text-primary);
+  font-size: 13px;
+}
+
+.member-search-input::placeholder {
+  color: var(--mc-text-tertiary);
+}
+
+.member-search-clear {
+  border: none;
+  background: transparent;
+  color: var(--mc-text-tertiary);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
+
+.members-pagination-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
 }
 </style>

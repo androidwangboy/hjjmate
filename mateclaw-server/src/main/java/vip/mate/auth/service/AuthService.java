@@ -21,8 +21,12 @@ import vip.mate.exception.MateClawException;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 认证服务（JWT）
@@ -216,6 +220,36 @@ public class AuthService {
      */
     public UserEntity findById(Long userId) {
         return userMapper.selectById(userId);
+    }
+
+    // 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：新增按用户名或昵称模糊匹配用户 ID 的方法，用于工作区成员分页查询过滤；代码来源：AI生成
+    /**
+     * 根据用户名或昵称模糊匹配用户 ID 列表
+     */
+    public List<Long> findUserIdsByKeyword(String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return List.of();
+        }
+        String kw = keyword.trim();
+        return userMapper.selectList(new LambdaQueryWrapper<UserEntity>()
+                        .eq(UserEntity::getDeleted, 0)
+                        .and(w -> w.like(UserEntity::getUsername, kw)
+                                .or().like(UserEntity::getNickname, kw)))
+                .stream()
+                .map(UserEntity::getId)
+                .toList();
+    }
+
+    // 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：新增批量查询用户的方法，避免分页成员列表回填用户名/昵称时产生 N+1 查询；代码来源：AI生成
+    /**
+     * 批量根据 ID 查询用户，返回 id -> UserEntity 映射
+     */
+    public Map<Long, UserEntity> findUsersByIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        return userMapper.selectBatchIds(userIds).stream()
+                .collect(Collectors.toMap(UserEntity::getId, Function.identity(), (a, b) -> a));
     }
 
     /**

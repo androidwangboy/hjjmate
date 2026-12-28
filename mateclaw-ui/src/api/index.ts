@@ -1463,7 +1463,9 @@ export const workspaceTeamApi = {
   create: (data: any) => http.post('/workspaces', data),
   update: (id: string | number, data: any) => http.put(`/workspaces/${id}`, data),
   delete: (id: string | number) => http.delete(`/workspaces/${id}`),
-  listMembers: (id: string | number) => http.get(`/workspaces/${id}/members`),
+  // 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：listMembers 支持分页与用户名/昵称模糊查询参数；代码来源：AI生成
+  listMembers: (id: string | number, params?: { page?: number; size?: number; keyword?: string }) =>
+    http.get(`/workspaces/${id}/members`, { params }),
   addMember: (id: string | number, data: { username: string; password?: string; nickname?: string; role?: string; agents?: (string | number)[] }) =>
     http.post(`/workspaces/${id}/members`, data),
   updateMemberRole: (id: string | number, memberId: string | number, role: string, agents?: (string | number)[]) =>

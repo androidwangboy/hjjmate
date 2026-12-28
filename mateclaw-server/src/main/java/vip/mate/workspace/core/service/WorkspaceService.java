@@ -1,6 +1,8 @@
 package vip.mate.workspace.core.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
@@ -253,6 +255,27 @@ public class WorkspaceService {
                 new LambdaQueryWrapper<WorkspaceMemberEntity>()
                         .eq(WorkspaceMemberEntity::getWorkspaceId, workspaceId)
                         .orderByAsc(WorkspaceMemberEntity::getCreateTime));
+    }
+
+    // 修改人:祝奔；时间：2026-12-28T02:09:56.029Z；修改原因/内容：新增工作区成员分页查询，支持按匹配到的用户 ID 集合过滤；代码来源：AI生成
+    /**
+     * 分页查询工作区成员
+     *
+     * @param userIds 为 null 表示不过滤用户；为空集合表示无匹配用户，直接返回空页
+     */
+    public IPage<WorkspaceMemberEntity> pageMembers(Long workspaceId, int page, int size, List<Long> userIds) {
+        int boundedPage = Math.max(page, 1);
+        int boundedSize = Math.min(Math.max(size, 1), 200);
+        var wrapper = new LambdaQueryWrapper<WorkspaceMemberEntity>()
+                .eq(WorkspaceMemberEntity::getWorkspaceId, workspaceId)
+                .orderByAsc(WorkspaceMemberEntity::getCreateTime);
+        if (userIds != null) {
+            if (userIds.isEmpty()) {
+                return new Page<>(boundedPage, boundedSize, 0);
+            }
+            wrapper.in(WorkspaceMemberEntity::getUserId, userIds);
+        }
+        return memberMapper.selectPage(new Page<>(boundedPage, boundedSize), wrapper);
     }
 
     public WorkspaceMemberEntity getMembership(Long workspaceId, Long userId) {
