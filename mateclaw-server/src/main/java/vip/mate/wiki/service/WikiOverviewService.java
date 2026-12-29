@@ -46,6 +46,9 @@ public class WikiOverviewService {
     private final WikiPageMapper pageMapper;
     private final WikiRawMaterialMapper rawMapper;
     private final WikiChunkMapper chunkMapper;
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：注入子块 Mapper 以统计父子分段模式下的向量嵌入进度；代码来源：AI生成
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private vip.mate.wiki.repository.WikiChildChunkMapper childChunkMapper;
     private final WikiScaffoldService scaffoldService;
 
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
@@ -98,6 +101,19 @@ public class WikiOverviewService {
                 new LambdaQueryWrapper<WikiChunkEntity>()
                         .eq(WikiChunkEntity::getKbId, kbId)
                         .isNotNull(WikiChunkEntity::getEmbedding));
+        // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：父子分段模式下父块不嵌向量，overview 嵌入统计改用子块口径；代码来源：AI生成
+        if (childChunkMapper != null) {
+            long childTotal = childChunkMapper.selectCount(
+                    new LambdaQueryWrapper<vip.mate.wiki.model.WikiChildChunkEntity>()
+                            .eq(vip.mate.wiki.model.WikiChildChunkEntity::getKbId, kbId));
+            if (childTotal > 0) {
+                chunkCount = childTotal;
+                embeddedChunks = childChunkMapper.selectCount(
+                        new LambdaQueryWrapper<vip.mate.wiki.model.WikiChildChunkEntity>()
+                                .eq(vip.mate.wiki.model.WikiChildChunkEntity::getKbId, kbId)
+                                .isNotNull(vip.mate.wiki.model.WikiChildChunkEntity::getEmbedding));
+            }
+        }
         long pagesWithLinks = pageMapper.selectCount(
                 new LambdaQueryWrapper<WikiPageEntity>()
                         .eq(WikiPageEntity::getKbId, kbId)

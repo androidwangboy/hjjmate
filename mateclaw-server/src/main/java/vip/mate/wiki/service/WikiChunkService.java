@@ -256,6 +256,15 @@ public class WikiChunkService {
                         .orderByAsc(WikiChunkEntity::getOrdinal));
     }
 
+    /**
+     * 按 ID 批量查询父块（检索回溯上下文用）。
+     * 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：新增 listByIds 供子块命中后批量取父块；代码来源：AI生成
+     */
+    public List<WikiChunkEntity> listByIds(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        return chunkMapper.selectBatchIds(ids);
+    }
+
     public List<WikiChunkEntity> listByKbId(Long kbId) {
         return chunkMapper.selectList(
                 new LambdaQueryWrapper<WikiChunkEntity>()

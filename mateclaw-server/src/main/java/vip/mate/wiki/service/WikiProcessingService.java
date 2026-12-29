@@ -34,6 +34,7 @@ import vip.mate.wiki.event.WikiKbDirtyEvent;
 import vip.mate.wiki.event.WikiPageCreatedEvent;
 import vip.mate.wiki.event.WikiProcessingEvent;
 import vip.mate.wiki.job.WikiEmbeddingProviderFailingException;
+import vip.mate.wiki.job.WikiChunkStrategy;
 import vip.mate.wiki.job.WikiJobStage;
 import vip.mate.wiki.job.WikiJobStep;
 import vip.mate.wiki.job.WikiKbConfig;
@@ -51,6 +52,7 @@ import vip.mate.wiki.sse.WikiProgressBus;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -150,6 +152,11 @@ public class WikiProcessingService {
      */
     @Autowired(required = false)
     private DocumentPreprocessService preprocessService;
+
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：父子分段子块服务，字段注入避免改变构造器签名影响既有单测；代码来源：AI生成
+    /** Optional child-chunk persistence for the parent_child strategy; absent in direct-construction unit tests. */
+    @Autowired(required = false)
+    private WikiChildChunkService childChunkService;
 
     /**
      * RFC-051 PR-2: ensures system-page scaffold (overview / log) exists for
@@ -372,7 +379,11 @@ public class WikiProcessingService {
             // Phase 3: LLM 消化
             // result[0] = totalPages, result[1] = failedChunks, result[2] = totalChunks
             int[] result;
-            if (textContent.length() > properties.getMaxChunkSize()) {
+            // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：parent_child 策略下用父块粒度消化、落父子两层 chunk；代码来源：AI生成
+            if (WikiChunkStrategy.isParentChild(chunkStrategyOf(kb))) {
+                List<ChunkWithOffset> parents = splitParentChunks(kb, textContent);
+                result = digestChunks(kb, raw, textContent, parents, existingPagesIndex, documentMap);
+            } else if (textContent.length() > properties.getMaxChunkSize()) {
                 result = processInChunks(kb, raw, textContent, existingPagesIndex, documentMap);
             } else {
                 // 单 chunk 也持久化（RFC-013：保证所有 chunk 都入库）
@@ -853,15 +864,24 @@ public class WikiProcessingService {
                                       String existingPagesIndex, String documentMap) {
         // Phase 1: 切分文本为 chunks（带偏移，供持久化）
         List<ChunkWithOffset> chunksWithOffset = splitIntoChunksWithOffsets(text);
+        return digestChunks(kb, raw, text, chunksWithOffset, existingPagesIndex, documentMap);
+    }
+
+    /**
+     * 对给定切块执行消化：持久化（父块 + 按策略生成子块）→ 并行 route/merge。
+     *
+     * 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：抽出消化循环并统一落库入口，供通用与父子分段两种策略复用；代码来源：AI生成
+     */
+    private int[] digestChunks(WikiKnowledgeBaseEntity kb, WikiRawMaterialEntity raw, String fullText,
+                                      List<ChunkWithOffset> chunksWithOffset,
+                                      String existingPagesIndex, String documentMap) {
         List<String> chunks = chunksWithOffset.stream().map(ChunkWithOffset::text).toList();
         int totalChunks = chunks.size();
         log.info("[Wiki] Split into {} chunks for raw={}, kbId={}", totalChunks, raw.getId(), kb.getId());
 
         // RFC-013：持久化 chunk 到 mate_wiki_chunk（增量对账：hash 不变的保留）
         try {
-            List<int[]> offsets = chunksWithOffset.stream()
-                    .map(c -> new int[]{c.startOffset(), c.endOffset()}).toList();
-            chunkService.persistChunks(kb.getId(), raw.getId(), chunks, offsets);
+            persistChunksByStrategy(kb, raw.getId(), fullText, chunksWithOffset);
         } catch (Exception e) {
             log.warn("[Wiki] Chunk persistence failed for raw={}, continuing without: {}", raw.getId(), e.getMessage());
         }
@@ -926,6 +946,159 @@ public class WikiProcessingService {
     }
 
     /**
+     * 解析 KB 生效的分段策略（generic / parent_child）。
+     * 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：父子分段策略读取入口；代码来源：AI生成
+     */
+    private String chunkStrategyOf(WikiKnowledgeBaseEntity kb) {
+        return WikiChunkStrategy.resolve(objectMapper, kb, properties.getChunkStrategy());
+    }
+
+    /** parent_child 模式下的父块切分（分隔符优先 + 大小上限保护，父块兼作 LLM 消化与上下文单元）。 */
+    private List<ChunkWithOffset> splitParentChunks(WikiKnowledgeBaseEntity kb, String text) {
+        int parentSize = resolveParentChunkSize(kb);
+        int overlap = Math.min(500, parentSize / 10);
+        String separator = resolveSeparator(kb, true);
+        boolean mergeSegments = resolveMergeSegments(kb);
+        List<int[]> windows = WikiSeparatorChunker.splitBySeparator(
+                text, 0, text.length(), separator, parentSize, overlap, mergeSegments);
+        List<ChunkWithOffset> out = new ArrayList<>(windows.size());
+        for (int[] w : windows) {
+            out.add(new ChunkWithOffset(text.substring(w[0], w[1]), w[0], w[1]));
+        }
+        return out;
+    }
+
+    // 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：解析父/子分隔符与合并开关（KB 配置优先于全局配置，兼容字面 \n 写法）；代码来源：AI生成
+    private String resolveSeparator(WikiKnowledgeBaseEntity kb, boolean parent) {
+        String raw = null;
+        if (kb != null && kb.getConfigContent() != null) {
+            try {
+                WikiKbConfig config = WikiKbConfigParser.parse(objectMapper, kb.getConfigContent());
+                if (config != null) raw = parent ? config.getParentSeparator() : config.getChildSeparator();
+            } catch (RuntimeException ignored) {
+                // 解析失败回退全局配置
+            }
+        }
+        if (raw == null) {
+            raw = parent ? properties.getParentSeparator() : properties.getChildSeparator();
+        }
+        return decodeSeparator(raw);
+    }
+
+    private boolean resolveMergeSegments(WikiKnowledgeBaseEntity kb) {
+        if (kb != null && kb.getConfigContent() != null) {
+            try {
+                WikiKbConfig config = WikiKbConfigParser.parse(objectMapper, kb.getConfigContent());
+                if (config != null && config.getMergeSegments() != null) return config.getMergeSegments();
+            } catch (RuntimeException ignored) {
+                // 回退全局默认
+            }
+        }
+        return properties.isMergeSegmentsBySeparator();
+    }
+
+    /** 把配置里字面写的 \n、\t、\r 还原为真实控制字符；真实换行不受影响。 */
+    private String decodeSeparator(String value) {
+        if (value == null) return "";
+        return value.replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t");
+    }
+
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：父/子块尺寸支持 KB 配置覆盖，未配置时回退全局默认；代码来源：AI生成
+    private int resolveParentChunkSize(WikiKnowledgeBaseEntity kb) {
+        Integer override = readChunkSizeFromConfig(kb, true);
+        return Math.max(500, override != null ? override : properties.getParentChunkSize());
+    }
+
+    private int resolveChildChunkSize(WikiKnowledgeBaseEntity kb) {
+        Integer override = readChunkSizeFromConfig(kb, false);
+        return Math.max(100, override != null ? override : properties.getChildChunkSize());
+    }
+
+    private Integer readChunkSizeFromConfig(WikiKnowledgeBaseEntity kb, boolean parent) {
+        if (kb == null || kb.getConfigContent() == null) return null;
+        try {
+            WikiKbConfig config = WikiKbConfigParser.parse(objectMapper, kb.getConfigContent());
+            if (config == null) return null;
+            Integer v = parent ? config.getParentChunkSize() : config.getChildChunkSize();
+            return (v != null && v > 0) ? v : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 按策略持久化切块：始终落父块到 mate_wiki_chunk（保留 hash 对账与 ordinal 语义）；
+     * 当 KB 为 parent_child 时，对每个父块二次切分子块落 mate_wiki_child_chunk（仅用于检索）。
+     *
+     * 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：参照 dify 两表法实现父块/子块分表落库与子块切分；代码来源：AI生成
+     */
+    private void persistChunksByStrategy(WikiKnowledgeBaseEntity kb, Long rawId, String fullText,
+                                         List<ChunkWithOffset> parentWindows) {
+        Long kbId = kb.getId();
+        List<String> parentTexts = parentWindows.stream().map(ChunkWithOffset::text).toList();
+        List<int[]> offsets = parentWindows.stream()
+                .map(c -> new int[]{c.startOffset(), c.endOffset()}).toList();
+        List<Long> parentIds = chunkService.persistChunks(kbId, rawId, parentTexts, offsets);
+
+        if (!WikiChunkStrategy.isParentChild(chunkStrategyOf(kb))) {
+            // 若从 parent_child 切回 generic，清理该原文遗留的子块，避免旧向量残留
+            if (childChunkService != null) {
+                childChunkService.deleteByRawId(rawId);
+            }
+            return;
+        }
+        if (childChunkService == null) return;
+
+        int childSize = resolveChildChunkSize(kb);
+        int childOverlap = Math.max(0, properties.getChildChunkOverlap());
+        // 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：子块切分改为分隔符优先（默认 \n）+ 大小上限保护；代码来源：AI生成
+        String childSeparator = resolveSeparator(kb, false);
+        boolean mergeSegments = resolveMergeSegments(kb);
+        Map<Long, List<WikiChunkDraft>> childrenByParent = new LinkedHashMap<>();
+
+        for (int i = 0; i < parentIds.size() && i < parentWindows.size(); i++) {
+            Long parentId = parentIds.get(i);
+            ChunkWithOffset parent = parentWindows.get(i);
+            List<int[]> childRanges = WikiSeparatorChunker.splitBySeparator(
+                    fullText, parent.startOffset(), parent.endOffset(), childSeparator, childSize, childOverlap, mergeSegments);
+            List<ChunkWithOffset> childWindows = new ArrayList<>(childRanges.size());
+            for (int[] r : childRanges) {
+                childWindows.add(new ChunkWithOffset(fullText.substring(r[0], r[1]), r[0], r[1]));
+            }
+
+            List<WikiChunkDraft> drafts = new ArrayList<>(childWindows.size());
+            if (preprocessService != null) {
+                // 复用预处理器的标题/页码元数据解析，偏移转换为相对父块局部坐标再还原
+                List<int[]> relWindows = new ArrayList<>(childWindows.size());
+                for (ChunkWithOffset w : childWindows) {
+                    relWindows.add(new int[]{w.startOffset() - parent.startOffset(),
+                            w.endOffset() - parent.startOffset()});
+                }
+                String parentText = fullText.substring(parent.startOffset(), parent.endOffset());
+                List<WikiChunkDraft> local = preprocessService.buildDrafts(parentText, ignored -> relWindows);
+                for (WikiChunkDraft d : local) {
+                    drafts.add(new WikiChunkDraft(d.content(),
+                            d.startOffset() + parent.startOffset(),
+                            d.endOffset() + parent.startOffset(),
+                            d.pageNumber(), d.tokenCount(), d.headerBreadcrumb(), d.sourceSection()));
+                }
+            } else {
+                for (ChunkWithOffset w : childWindows) {
+                    int chars = w.text().length();
+                    drafts.add(new WikiChunkDraft(w.text(), w.startOffset(), w.endOffset(),
+                            null, (int) Math.ceil(chars / 4.0), null, null));
+                }
+            }
+            if (!drafts.isEmpty()) {
+                childrenByParent.put(parentId, drafts);
+            }
+        }
+        childChunkService.persistChildChunks(kbId, rawId, childrenByParent);
+        log.info("[Wiki] Parent-child chunks persisted for raw={}: parents={}, childGroups={}",
+                rawId, parentWindows.size(), childrenByParent.size());
+    }
+
+    /**
      * 将文本切分为多个 chunks（智能句子边界，支持中英文）
      */
     private List<String> splitIntoChunks(String text) {
@@ -941,25 +1114,32 @@ public class WikiProcessingService {
     private List<ChunkWithOffset> splitIntoChunksWithOffsets(String text) {
         int chunkSize = properties.getMaxChunkSize();
         int overlap = Math.min(500, chunkSize / 10);
+        return splitRangeWithSize(text, 0, text.length(), chunkSize, overlap);
+    }
+
+    /**
+     * 在 [rangeStart, rangeEnd) 区间内按给定块大小与重叠字符数切分（句子边界优先）。
+     * 偏移均为相对于全文的绝对偏移。
+     *
+     * 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：抽出按指定块大小切分逻辑，供父子分段切子块复用；代码来源：AI生成
+     */
+    private List<ChunkWithOffset> splitRangeWithSize(String text, int rangeStart, int rangeEnd, int chunkSize, int overlap) {
+        int size = Math.max(100, chunkSize);
+        int safeOverlap = Math.max(0, Math.min(overlap, size / 2));
         List<ChunkWithOffset> chunks = new ArrayList<>();
-        int start = 0;
+        int start = rangeStart;
 
-        while (start < text.length()) {
-            int end = Math.min(start + chunkSize, text.length());
-
-            // 在句子边界切分（支持中英文）
-            if (end < text.length()) {
-                int breakAt = findSentenceBoundary(text, start, end, chunkSize);
-                if (breakAt > start) {
+        while (start < rangeEnd) {
+            int end = Math.min(start + size, rangeEnd);
+            if (end < rangeEnd) {
+                int breakAt = findSentenceBoundary(text, start, end, size);
+                if (breakAt > start && breakAt <= end) {
                     end = breakAt;
                 }
             }
-
             chunks.add(new ChunkWithOffset(text.substring(start, end), start, end));
-
-            // 前进（带 overlap 防止边界上下文丢失）
-            int nextStart = end - overlap;
-            if (nextStart <= start) nextStart = end; // 防止死循环
+            int nextStart = end - safeOverlap;
+            if (nextStart <= start) nextStart = end;
             start = nextStart;
         }
         return chunks;
@@ -1957,15 +2137,27 @@ public class WikiProcessingService {
         String textContent = rawService.getTextContent(raw);
         if (textContent != null && !textContent.isBlank()) {
             try {
-                List<ChunkWithOffset> chunksWithOffset = splitIntoChunksWithOffsets(textContent);
-                List<String> chunks = chunksWithOffset.stream().map(ChunkWithOffset::text).toList();
-                List<int[]> offsets = chunksWithOffset.stream()
-                        .map(c -> new int[]{c.startOffset(), c.endOffset()}).toList();
-                if (chunks.isEmpty()) {
-                    chunkService.persistChunks(kbId, rawId,
-                            List.of(textContent), List.of(new int[]{0, textContent.length()}));
+                // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：agent 创作页关联原文时也遵循 KB 的父子分段策略；代码来源：AI生成
+                WikiKnowledgeBaseEntity kb = kbService.getById(kbId);
+                if (WikiChunkStrategy.isParentChild(chunkStrategyOf(kb))) {
+                    List<ChunkWithOffset> parents = splitParentChunks(kb, textContent);
+                    if (parents.isEmpty()) {
+                        persistChunksByStrategy(kb, rawId, textContent,
+                                List.of(new ChunkWithOffset(textContent, 0, textContent.length())));
+                    } else {
+                        persistChunksByStrategy(kb, rawId, textContent, parents);
+                    }
                 } else {
-                    chunkService.persistChunks(kbId, rawId, chunks, offsets);
+                    List<ChunkWithOffset> chunksWithOffset = splitIntoChunksWithOffsets(textContent);
+                    List<String> chunks = chunksWithOffset.stream().map(ChunkWithOffset::text).toList();
+                    List<int[]> offsets = chunksWithOffset.stream()
+                            .map(c -> new int[]{c.startOffset(), c.endOffset()}).toList();
+                    if (chunks.isEmpty()) {
+                        chunkService.persistChunks(kbId, rawId,
+                                List.of(textContent), List.of(new int[]{0, textContent.length()}));
+                    } else {
+                        chunkService.persistChunks(kbId, rawId, chunks, offsets);
+                    }
                 }
             } catch (Exception e) {
                 log.warn("[Wiki] Agent-page chunk persistence failed for page={}, raw={}: {}",
@@ -3208,9 +3400,17 @@ public class WikiProcessingService {
             }
 
             int totalChunks;
+            // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：lazy 摄入支持 parent_child 策略，父块落 mate_wiki_chunk、子块落子块表；代码来源：AI生成
             // PR-1c: when the preprocessor is on the classpath, normalize +
             // attach metadata; otherwise fall back to the legacy chunker.
-            if (preprocessService != null) {
+            if (WikiChunkStrategy.isParentChild(chunkStrategyOf(kb))) {
+                List<ChunkWithOffset> parents = splitParentChunks(kb, textContent);
+                if (parents.isEmpty()) {
+                    parents = List.of(new ChunkWithOffset(textContent, 0, textContent.length()));
+                }
+                persistChunksByStrategy(kb, rawId, textContent, parents);
+                totalChunks = parents.size();
+            } else if (preprocessService != null) {
                 List<WikiChunkDraft> drafts = preprocessService.preprocess(raw, textContent, this::splitToOffsetPairs);
                 if (drafts.isEmpty()) {
                     log.warn("[Wiki] Lazy preprocess produced 0 drafts for raw={}, falling back to legacy split", rawId);

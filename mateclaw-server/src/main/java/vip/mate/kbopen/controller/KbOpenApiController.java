@@ -134,6 +134,8 @@ public class KbOpenApiController {
             m.put("chunkId", h.chunkId());
             m.put("rawId", h.rawId());
             m.put("snippet", h.snippet());
+            // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：开放接口检索结果附带父块上下文，兼容父子分段模式；代码来源：AI生成
+            if (h.parentContent() != null) m.put("context", h.parentContent());
             m.put("score", h.score());
             m.put("pageNumber", h.pageNumber());
             m.put("headerBreadcrumb", h.headerBreadcrumb());

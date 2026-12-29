@@ -1,5 +1,6 @@
 package vip.mate.wiki.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,8 +10,11 @@ import vip.mate.wiki.dto.ImageRef;
 import vip.mate.wiki.dto.PageSearchResult;
 import vip.mate.wiki.dto.RelatedPageResult;
 import vip.mate.wiki.dto.WikiPageLite;
+import vip.mate.wiki.job.WikiChunkStrategy;
 import vip.mate.wiki.metrics.WikiMetrics;
+import vip.mate.wiki.model.WikiChildChunkEntity;
 import vip.mate.wiki.model.WikiChunkEntity;
+import vip.mate.wiki.repository.WikiChildChunkMapper;
 import vip.mate.wiki.model.WikiPageEntity;
 import vip.mate.wiki.repository.WikiPageMapper;
 import vip.mate.wiki.retrieval.SnippetExtractor;
@@ -40,6 +44,13 @@ public class HybridRetriever {
 
     @Autowired(required = false)
     private WikiRelationService relationService;
+
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：字段注入子块 Mapper 与 ObjectMapper，避免改动构造器签名；代码来源：AI生成
+    @Autowired(required = false)
+    private WikiChildChunkMapper childChunkMapper;
+
+    @Autowired(required = false)
+    private ObjectMapper objectMapper;
 
     private static final double RELATION_BOOST = 0.15;
 
@@ -78,11 +89,26 @@ public class HybridRetriever {
      * preprocessor on, or backfilled chunks). Both are nullable.
      */
     public record ChunkHit(Long chunkId, Long rawId, String snippet, float score,
-                            Integer pageNumber, String headerBreadcrumb) {
+                            Integer pageNumber, String headerBreadcrumb,
+                            Long parentChunkId, String parentContent) {
 
         /** Backwards-compatible factory for callers that don't yet pass metadata. */
         public ChunkHit(Long chunkId, Long rawId, String snippet, float score) {
-            this(chunkId, rawId, snippet, score, null, null);
+            this(chunkId, rawId, snippet, score, null, null, null, null);
+        }
+
+        /** Backwards-compatible factory for callers that don't pass parent context. */
+        public ChunkHit(Long chunkId, Long rawId, String snippet, float score,
+                        Integer pageNumber, String headerBreadcrumb) {
+            this(chunkId, rawId, snippet, score, pageNumber, headerBreadcrumb, null, null);
+        }
+
+        /**
+         * 检索命中后用于喂给 LLM 的上下文：父子分段模式下为父块全文，
+         * 通用模式下回退为子块/snippet 文本。
+         */
+        public String contextText() {
+            return parentContent != null && !parentContent.isBlank() ? parentContent : snippet;
         }
     }
 
@@ -191,6 +217,11 @@ public class HybridRetriever {
         float[] queryVec = embeddingService.embedQuery(kbId, query);
         if (queryVec == null) return List.of();
 
+        // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：parent_child 策略走子块检索并回溯父块上下文；代码来源：AI生成
+        if (isParentChildKb(kbId) && childChunkMapper != null) {
+            return searchChildChunksThenParent(kbId, queryVec, topK);
+        }
+
         List<WikiChunkEntity> allChunks = chunkService.listByKbId(kbId);
 
         return allChunks.stream()
@@ -207,6 +238,92 @@ public class HybridRetriever {
                 .sorted(Comparator.comparingDouble(ChunkHit::score).reversed())
                 .limit(topK)
                 .toList();
+    }
+
+    /**
+     * 判断 KB 是否启用父子分段策略。
+     * 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：父子分段开关解析（供检索层判断）；代码来源：AI生成
+     */
+    private boolean isParentChildKb(Long kbId) {
+        if (kbService == null) return false;
+        try {
+            vip.mate.wiki.model.WikiKnowledgeBaseEntity kb = kbService.getById(kbId);
+            String strategy = WikiChunkStrategy.resolve(objectMapper, kb, properties.getChunkStrategy());
+            return WikiChunkStrategy.isParentChild(strategy);
+        } catch (RuntimeException e) {
+            log.debug("[HybridRetriever] chunk strategy resolve failed for kbId={}: {}", kbId, e.getMessage());
+            return false;
+        }
+    }
+
+    @Autowired(required = false)
+    private vip.mate.wiki.service.WikiKnowledgeBaseService kbService;
+
+    /**
+     * 父子分段检索（参照 dify format_retrieval_documents）：子块向量余弦 → 按父块分组去重 →
+     * 父块分数取命中子块最高分（max_score）→ 批量取父块全文作为上下文，snippet 保留最佳子块片段。
+     */
+    private List<ChunkHit> searchChildChunksThenParent(Long kbId, float[] queryVec, int topK) {
+        List<WikiChildChunkEntity> allChildren = childChunkMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<WikiChildChunkEntity>()
+                        .eq(WikiChildChunkEntity::getKbId, kbId));
+
+        List<ScoredChild> scored = new ArrayList<>();
+        for (WikiChildChunkEntity c : allChildren) {
+            if (c.getEmbedding() == null || c.getParentChunkId() == null) continue;
+            float s = WikiEmbeddingService.cosine(queryVec, WikiEmbeddingService.bytesToFloats(c.getEmbedding()));
+            scored.add(new ScoredChild(c, s));
+        }
+        scored.sort((a, b) -> Float.compare(b.score, a.score));
+        if (scored.isEmpty()) return List.of();
+
+        Map<Long, ChildGroup> byParent = new LinkedHashMap<>();
+        for (ScoredChild sc : scored) {
+            ChildGroup g = byParent.computeIfAbsent(sc.child.getParentChunkId(), k -> new ChildGroup());
+            g.maxScore = Math.max(g.maxScore, sc.score);
+            if (g.bestChild == null || sc.score > g.bestScore) {
+                g.bestChild = sc.child;
+                g.bestScore = sc.score;
+            }
+        }
+
+        List<Map.Entry<Long, ChildGroup>> ranked = byParent.entrySet().stream()
+                .sorted((a, b) -> Float.compare(b.getValue().maxScore, a.getValue().maxScore))
+                .limit(topK)
+                .toList();
+        if (ranked.isEmpty()) return List.of();
+
+        List<Long> parentIds = ranked.stream().map(Map.Entry::getKey).toList();
+        Map<Long, WikiChunkEntity> parentMap = new HashMap<>();
+        for (WikiChunkEntity p : chunkService.listByIds(parentIds)) {
+            parentMap.put(p.getId(), p);
+        }
+
+        List<ChunkHit> results = new ArrayList<>();
+        for (Map.Entry<Long, ChildGroup> e : ranked) {
+            Long parentId = e.getKey();
+            WikiChunkEntity parent = parentMap.get(parentId);
+            if (parent == null) continue;
+            WikiChildChunkEntity bestChild = e.getValue().bestChild;
+            String childText = bestChild.getContent() == null ? "" : bestChild.getContent();
+            String snippet = childText.length() > 300 ? childText.substring(0, 300) + "..." : childText;
+            Integer pageNumber = bestChild.getPageNumber() != null
+                    ? bestChild.getPageNumber() : parent.getPageNumber();
+            String breadcrumb = bestChild.getHeaderBreadcrumb() != null && !bestChild.getHeaderBreadcrumb().isBlank()
+                    ? bestChild.getHeaderBreadcrumb() : parent.getHeaderBreadcrumb();
+            // chunkId 取父块 ID，保证按 chunkId 回查父块表的消费方（citation/compile）可用
+            results.add(new ChunkHit(parent.getId(), parent.getRawId(), snippet, e.getValue().maxScore,
+                    pageNumber, breadcrumb, parentId, parent.getContent()));
+        }
+        return results;
+    }
+
+    private record ScoredChild(WikiChildChunkEntity child, float score) {}
+
+    private static final class ChildGroup {
+        WikiChildChunkEntity bestChild;
+        float bestScore = Float.NEGATIVE_INFINITY;
+        float maxScore = Float.NEGATIVE_INFINITY;
     }
 
     // ==================== Internal methods ====================
@@ -227,6 +344,17 @@ public class HybridRetriever {
             float[] vec = WikiEmbeddingService.bytesToFloats(chunk.getEmbedding());
             float score = WikiEmbeddingService.cosine(queryVec, vec);
             chunkScores.merge(chunk.getRawId(), score, Math::max);
+        }
+        // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：parent_child 模式下父块不嵌向量，语义分数改由子块余弦按 rawId 聚合；代码来源：AI生成
+        if (isParentChildKb(kbId) && childChunkMapper != null) {
+            List<WikiChildChunkEntity> allChildren = childChunkMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<WikiChildChunkEntity>()
+                            .eq(WikiChildChunkEntity::getKbId, kbId));
+            for (WikiChildChunkEntity c : allChildren) {
+                if (c.getEmbedding() == null || c.getRawId() == null) continue;
+                float score = WikiEmbeddingService.cosine(queryVec, WikiEmbeddingService.bytesToFloats(c.getEmbedding()));
+                chunkScores.merge(c.getRawId(), score, Math::max);
+            }
         }
 
         List<WikiPageEntity> allPages = pageService.listByKbId(kbId);

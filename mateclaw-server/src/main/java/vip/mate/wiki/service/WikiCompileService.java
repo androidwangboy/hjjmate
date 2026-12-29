@@ -114,6 +114,8 @@ public class WikiCompileService {
             evidenceChunkIds.add(hit.chunkId());
             WikiChunkEntity chunk = chunkMapper.selectById(hit.chunkId());
             if (chunk == null || chunk.getContent() == null) continue;
+            // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：父子分段下编译证据使用父块全文（contextText）作为 LLM 上下文；代码来源：AI生成
+            String evidenceText = hit.contextText() != null ? hit.contextText() : chunk.getContent();
             evidenceBlock.append("### Evidence ").append(i + 1)
                     .append(" (chunk=").append(hit.chunkId()).append(")");
             if (hit.headerBreadcrumb() != null && !hit.headerBreadcrumb().isBlank()) {
@@ -122,7 +124,7 @@ public class WikiCompileService {
             if (hit.pageNumber() != null) {
                 evidenceBlock.append(" (page ").append(hit.pageNumber()).append(")");
             }
-            evidenceBlock.append("\n\n").append(chunk.getContent()).append("\n\n");
+            evidenceBlock.append("\n\n").append(evidenceText).append("\n\n");
         }
 
         // 2. Resolve slug + title.

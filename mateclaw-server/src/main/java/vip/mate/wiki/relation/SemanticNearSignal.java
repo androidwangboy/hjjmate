@@ -3,6 +3,7 @@ package vip.mate.wiki.relation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import vip.mate.wiki.model.WikiChildChunkEntity;
 import vip.mate.wiki.model.WikiChunkEntity;
 import vip.mate.wiki.model.WikiPageEntity;
 import vip.mate.wiki.repository.WikiPageCitationMapper;
@@ -28,6 +29,9 @@ public class SemanticNearSignal implements RelationSignalStrategy {
     private final WikiChunkService chunkService;
     private final WikiPageCitationMapper citationMapper;
     private final WikiPageService pageService;
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：注入子块 Mapper 以支持父子分段下的语义相近信号；代码来源：AI生成
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private vip.mate.wiki.repository.WikiChildChunkMapper childChunkMapper;
 
     @Override
     public String signalName() { return "semantic_near"; }
@@ -50,6 +54,24 @@ public class SemanticNearSignal implements RelationSignalStrategy {
 
         // Get all chunks in the KB
         List<WikiChunkEntity> allChunks = chunkService.listByKbId(kbId);
+        // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：父子分段模式下父块无向量，改用子块向量按 parentChunkId 聚合参与语义相近信号；代码来源：AI生成
+        if (childChunkMapper != null
+                && allChunks.stream().noneMatch(c -> c.getEmbedding() != null)) {
+            List<WikiChildChunkEntity> children = childChunkMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<WikiChildChunkEntity>()
+                            .eq(WikiChildChunkEntity::getKbId, kbId));
+            if (!children.isEmpty()) {
+                List<WikiChunkEntity> views = new ArrayList<>();
+                for (WikiChildChunkEntity ch : children) {
+                    if (ch.getEmbedding() == null || ch.getParentChunkId() == null) continue;
+                    WikiChunkEntity v = new WikiChunkEntity();
+                    v.setId(ch.getParentChunkId());
+                    v.setEmbedding(ch.getEmbedding());
+                    views.add(v);
+                }
+                allChunks = views;
+            }
+        }
         Set<Long> seedChunkSet = new HashSet<>(seedChunkIds);
 
         // Get seed chunk vectors

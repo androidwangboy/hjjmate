@@ -221,8 +221,10 @@ public class WikiResearchService {
                 WikiRawMaterialEntity raw = rawService.getById(id);
                 return raw != null ? raw.getTitle() : "unknown";
             });
+            // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：父子分段下研究报告素材使用父块全文作为上下文；代码来源：AI生成
+            String materialText = hit.contextText() != null ? hit.contextText() : hit.snippet();
             materials.append("### [M").append(i + 1).append("] Source: ").append(rawTitle).append("\n")
-                    .append(hit.snippet())
+                    .append(materialText)
                     .append("\n\n");
             refs.add(new MaterialRef(i + 1, hit.chunkId(), hit.rawId(), rawTitle));
         }

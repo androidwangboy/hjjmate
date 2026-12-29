@@ -103,4 +103,29 @@ public class WikiKbConfig {
         private String predicate;
         private String objectType;
     }
+
+    /**
+     * 父子分段索引策略（参照 dify doc_form）：{@code "generic"} 走现有单层 chunk
+     * 路线（路线 1）；{@code "parent_child"} 走「父块作上下文、子块作检索」路线（路线 2）。
+     * {@code null} 时回退到全局 {@code mate.wiki.chunk-strategy} 默认（默认 generic）。
+     */
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：新增 KB 级父子分段策略开关；代码来源：AI生成
+    private String chunkStrategy;
+
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：支持 KB 级覆盖父/子块切分尺寸，供前端配置开关使用；代码来源：AI生成
+    /** 父子分段：KB 级父块最大字符数覆盖；null 时使用全局 mate.wiki.parent-chunk-size。 */
+    private Integer parentChunkSize;
+
+    /** 父子分段：KB 级子块最大字符数覆盖；null 时使用全局 mate.wiki.child-chunk-size。 */
+    private Integer childChunkSize;
+
+    // 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：新增 KB 级父/子分隔符与分段合并开关；代码来源：AI生成
+    /** 父块分隔符（如 \n\n）；null 用全局默认，空串表示不按分隔符切 */
+    private String parentSeparator;
+
+    /** 子块分隔符（如 \n）；null 用全局默认，空串表示不按分隔符切 */
+    private String childSeparator;
+
+    /** 是否合并相邻分段至块大小上限；null 用全局默认（true） */
+    private Boolean mergeSegments;
 }

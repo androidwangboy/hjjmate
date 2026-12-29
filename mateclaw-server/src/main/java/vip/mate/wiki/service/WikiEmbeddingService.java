@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import vip.mate.llm.embedding.EmbeddingModelFactory;
 import vip.mate.llm.model.ModelConfigEntity;
@@ -15,9 +16,12 @@ import vip.mate.llm.service.ModelConfigService;
 import vip.mate.system.model.SystemSettingEntity;
 import vip.mate.system.repository.SystemSettingMapper;
 import vip.mate.wiki.WikiProperties;
+import vip.mate.wiki.job.WikiChunkStrategy;
+import vip.mate.wiki.model.WikiChildChunkEntity;
 import vip.mate.wiki.model.WikiChunkEntity;
 import vip.mate.wiki.model.WikiKnowledgeBaseEntity;
 import vip.mate.wiki.model.WikiPageEntity;
+import vip.mate.wiki.repository.WikiChildChunkMapper;
 import vip.mate.wiki.repository.WikiChunkMapper;
 import vip.mate.wiki.repository.WikiPageMapper;
 import vip.mate.wiki.repository.WikiRawMaterialMapper;
@@ -57,6 +61,13 @@ public class WikiEmbeddingService {
     private final SystemSettingMapper systemSettingMapper;
     private final vip.mate.llm.service.ModelProviderService modelProviderService;
     private final WikiEmbeddingInputBuilder inputBuilder;
+
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：字段注入子块 Mapper 与 ObjectMapper，避免改动构造器签名影响既有单测；代码来源：AI生成
+    @Autowired(required = false)
+    private WikiChildChunkMapper childChunkMapper;
+
+    @Autowired(required = false)
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     /** 系统默认 embedding 模型的 mate_system_setting key */
     public static final String SYSTEM_SETTING_DEFAULT_EMBEDDING_ID = "embedding.default.model.id";
@@ -199,6 +210,26 @@ public class WikiEmbeddingService {
      * or bumping the input format both trigger a full re-embed pass.
      */
     public int embedMissingChunks(Long kbId) {
+        // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：parent_child 策略下只嵌子块向量，父块仅作上下文不落向量；代码来源：AI生成
+        if (isParentChildKb(kbId) && childChunkMapper != null) {
+            return embedMissingChildChunks(kbId);
+        }
+        return embedMissingParentChunks(kbId);
+    }
+
+    /** 判断 KB 是否启用父子分段（子块检索、父块上下文）。 */
+    private boolean isParentChildKb(Long kbId) {
+        try {
+            WikiKnowledgeBaseEntity kb = kbService.getById(kbId);
+            String strategy = WikiChunkStrategy.resolve(objectMapper, kb, properties.getChunkStrategy());
+            return WikiChunkStrategy.isParentChild(strategy);
+        } catch (RuntimeException e) {
+            log.debug("[WikiEmbedding] chunk strategy resolve failed for kbId={}: {}", kbId, e.getMessage());
+            return false;
+        }
+    }
+
+    private int embedMissingParentChunks(Long kbId) {
         Resolved r = resolveForKb(kbId);
         if (r == null) {
             log.debug("[WikiEmbedding] Skipping kbId={} — no embedding model available", kbId);
@@ -284,6 +315,144 @@ public class WikiEmbeddingService {
                     total, pending.size(), kbId, modelName);
         }
         return total;
+    }
+
+    /**
+     * 嵌入 KB 下缺失向量的子块（parent_child 策略）。逻辑与父块嵌入一致，只是目标为
+     * {@code mate_wiki_child_chunk}，输入文本前缀仍通过 WikiEmbeddingInputBuilder 构造。
+     */
+    private int embedMissingChildChunks(Long kbId) {
+        Resolved r = resolveForKb(kbId);
+        if (r == null) {
+            log.debug("[WikiEmbedding] Skipping child chunks for kbId={} — no embedding model available", kbId);
+            return 0;
+        }
+        String modelName = r.modelName();
+        String inputVersion = currentInputVersion();
+        List<WikiChildChunkEntity> pending = childChunkMapper.selectList(
+                new LambdaQueryWrapper<WikiChildChunkEntity>()
+                        .eq(WikiChildChunkEntity::getKbId, kbId)
+                        .and(w -> w.isNull(WikiChildChunkEntity::getEmbedding)
+                                   .or().ne(WikiChildChunkEntity::getEmbeddingModel, modelName)
+                                   .or().isNull(WikiChildChunkEntity::getEmbeddingTextVersion)
+                                   .or().ne(WikiChildChunkEntity::getEmbeddingTextVersion, inputVersion)));
+        if (pending.isEmpty()) {
+            log.debug("[WikiEmbedding] No child chunks need embedding for kbId={}", kbId);
+            return 0;
+        }
+
+        Set<Long> rawIds = new HashSet<>();
+        for (WikiChildChunkEntity c : pending) {
+            if (c.getRawId() != null) rawIds.add(c.getRawId());
+        }
+        RawTitleLookup titleLookup = RawTitleLookups.preload(rawMaterialMapper, rawIds);
+
+        int batchSize = Math.max(1, properties.getEmbeddingBatchSize());
+        int maxChars = Math.max(500, properties.getEmbeddingMaxChars());
+        int threshold = Math.max(1, properties.getEmbeddingConsecutiveFailureThreshold());
+        int total = 0;
+        int consecutiveFailures = 0;
+
+        for (int offset = 0; offset < pending.size(); offset += batchSize) {
+            List<WikiChildChunkEntity> batch = pending.subList(offset, Math.min(offset + batchSize, pending.size()));
+            List<WikiChildChunkEntity> shortBatch = new ArrayList<>();
+            List<WikiChildChunkEntity> longChunks = new ArrayList<>();
+            for (WikiChildChunkEntity c : batch) {
+                if (c.getContent() == null || c.getContent().isBlank()) continue;
+                if (c.getContent().length() <= maxChars) shortBatch.add(c);
+                else longChunks.add(c);
+            }
+            if (!shortBatch.isEmpty()) {
+                int embedded = embedChildShortBatch(shortBatch, r.model(), modelName, kbId, inputVersion, titleLookup);
+                total += embedded;
+                if (embedded == 0) {
+                    consecutiveFailures++;
+                    if (consecutiveFailures >= threshold) {
+                        int remaining = pending.size() - (offset + batch.size());
+                        throw circuitOpen(kbId, modelName, consecutiveFailures, remaining);
+                    }
+                } else {
+                    consecutiveFailures = 0;
+                }
+            }
+            for (WikiChildChunkEntity longChunk : longChunks) {
+                if (embedChildLongChunk(longChunk, r.model(), modelName, maxChars, inputVersion, titleLookup)) {
+                    total++;
+                    consecutiveFailures = 0;
+                } else {
+                    consecutiveFailures++;
+                    if (consecutiveFailures >= threshold) {
+                        int remaining = pending.size() - (offset + batch.size());
+                        throw circuitOpen(kbId, modelName, consecutiveFailures, remaining);
+                    }
+                }
+            }
+        }
+        log.info("[WikiEmbedding] Embedded {}/{} child chunks for kbId={}, model={}",
+                total, pending.size(), kbId, modelName);
+        return total;
+    }
+
+    private int embedChildShortBatch(List<WikiChildChunkEntity> batch, EmbeddingModel model,
+                                     String modelName, Long kbId, String inputVersion, RawTitleLookup titleLookup) {
+        try {
+            List<String> inputs = batch.stream().map(c -> inputBuilder.build(toEmbedView(c), titleLookup)).toList();
+            EmbeddingResponse resp = model.call(new EmbeddingRequest(inputs, null));
+            for (int i = 0; i < batch.size(); i++) {
+                WikiChildChunkEntity chunk = batch.get(i);
+                chunk.setEmbedding(floatsToBytes(resp.getResults().get(i).getOutput()));
+                chunk.setEmbeddingModel(modelName);
+                chunk.setEmbeddingTextVersion(inputVersion);
+                childChunkMapper.updateById(chunk);
+            }
+            return batch.size();
+        } catch (Exception e) {
+            log.error("[WikiEmbedding] Child short-batch embedding failed (kbId={}, batchSize={}, model={}): {}",
+                    kbId, batch.size(), modelName, e.getMessage());
+            return 0;
+        }
+    }
+
+    private boolean embedChildLongChunk(WikiChildChunkEntity chunk, EmbeddingModel model,
+                                        String modelName, int maxChars, String inputVersion, RawTitleLookup titleLookup) {
+        WikiChunkEntity view = toEmbedView(chunk);
+        String prefix = inputBuilder.buildPrefix(view, titleLookup);
+        int segmentBudget = Math.max(500, maxChars - prefix.length());
+        List<String> rawSegments = splitForEmbedding(chunk.getContent(), segmentBudget);
+        if (rawSegments.isEmpty()) return false;
+        List<String> segments = prefix.isEmpty()
+                ? rawSegments : rawSegments.stream().map(s -> prefix + s).toList();
+        List<float[]> vectors = new ArrayList<>();
+        try {
+            EmbeddingResponse resp = model.call(new EmbeddingRequest(segments, null));
+            for (int i = 0; i < resp.getResults().size(); i++) vectors.add(resp.getResults().get(i).getOutput());
+        } catch (Exception e) {
+            vectors.clear();
+            for (String seg : segments) {
+                try {
+                    vectors.add(model.call(new EmbeddingRequest(List.of(seg), null)).getResults().get(0).getOutput());
+                } catch (Exception ignored) {
+                    // skip failed segment
+                }
+            }
+        }
+        if (vectors.isEmpty()) return false;
+        chunk.setEmbedding(floatsToBytes(averageAndNormalize(vectors)));
+        chunk.setEmbeddingModel(modelName);
+        chunk.setEmbeddingTextVersion(inputVersion);
+        childChunkMapper.updateById(chunk);
+        return true;
+    }
+
+    /** 把子块元数据投影为临时父块视图，复用 WikiEmbeddingInputBuilder 的前缀构造。 */
+    private WikiChunkEntity toEmbedView(WikiChildChunkEntity c) {
+        WikiChunkEntity view = new WikiChunkEntity();
+        view.setRawId(c.getRawId());
+        view.setContent(c.getContent());
+        view.setPageNumber(c.getPageNumber());
+        view.setHeaderBreadcrumb(c.getHeaderBreadcrumb());
+        view.setSourceSection(c.getSourceSection());
+        return view;
     }
 
     private vip.mate.wiki.job.WikiEmbeddingProviderFailingException circuitOpen(
@@ -548,6 +717,10 @@ public class WikiEmbeddingService {
      * drift" indicator without exposing internal pending logic.
      */
     public EmbeddingDrift describeDrift(Long kbId) {
+        // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：parent_child 策略下漂移统计只针对子块；代码来源：AI生成
+        if (isParentChildKb(kbId) && childChunkMapper != null) {
+            return describeChildDrift(kbId);
+        }
         String inputVersion = currentInputVersion();
         Resolved r = resolveForKb(kbId);
         String modelName = r == null ? null : r.modelName();
@@ -580,6 +753,35 @@ public class WikiEmbeddingService {
         return new EmbeddingDrift(inputVersion, pending.size(), totalEmbedded, pendingTokens);
     }
 
+    /** 子块维度的 embedding 漂移统计（parent_child 策略）。 */
+    private EmbeddingDrift describeChildDrift(Long kbId) {
+        String inputVersion = currentInputVersion();
+        Resolved r = resolveForKb(kbId);
+        String modelName = r == null ? null : r.modelName();
+
+        long totalEmbedded = childChunkMapper.selectCount(
+                new LambdaQueryWrapper<WikiChildChunkEntity>()
+                        .eq(WikiChildChunkEntity::getKbId, kbId)
+                        .isNotNull(WikiChildChunkEntity::getEmbedding));
+
+        LambdaQueryWrapper<WikiChildChunkEntity> pendingQ = new LambdaQueryWrapper<WikiChildChunkEntity>()
+                .eq(WikiChildChunkEntity::getKbId, kbId)
+                .and(w -> {
+                    w.isNull(WikiChildChunkEntity::getEmbedding)
+                            .or().isNull(WikiChildChunkEntity::getEmbeddingTextVersion)
+                            .or().ne(WikiChildChunkEntity::getEmbeddingTextVersion, inputVersion);
+                    if (modelName != null) {
+                        w.or().ne(WikiChildChunkEntity::getEmbeddingModel, modelName);
+                    }
+                });
+        List<WikiChildChunkEntity> pending = childChunkMapper.selectList(pendingQ);
+        long pendingChars = 0;
+        for (WikiChildChunkEntity c : pending) {
+            if (c.getContent() != null) pendingChars += c.getContent().length();
+        }
+        return new EmbeddingDrift(inputVersion, pending.size(), totalEmbedded, pendingChars / 4);
+    }
+
     /** Result of {@link #describeDrift(Long)}; serialized into KB stats. */
     public record EmbeddingDrift(
             String currentEmbeddingTextVersion,
@@ -596,6 +798,14 @@ public class WikiEmbeddingService {
                 .set(WikiChunkEntity::getEmbedding, null)
                 .set(WikiChunkEntity::getEmbeddingModel, null)
                 .set(WikiChunkEntity::getEmbeddingTextVersion, null));
+        // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：切换模型时同时清空子块向量；代码来源：AI生成
+        if (childChunkMapper != null) {
+            childChunkMapper.update(null, new LambdaUpdateWrapper<WikiChildChunkEntity>()
+                    .eq(WikiChildChunkEntity::getKbId, kbId)
+                    .set(WikiChildChunkEntity::getEmbedding, null)
+                    .set(WikiChildChunkEntity::getEmbeddingModel, null)
+                    .set(WikiChildChunkEntity::getEmbeddingTextVersion, null));
+        }
         log.info("[WikiEmbedding] Cleared all embeddings for kbId={}", kbId);
     }
 

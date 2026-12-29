@@ -420,6 +420,10 @@ public class WikiTool {
                     .set("rawTitle", rawTitles.getOrDefault(hit.rawId(), "unknown"))
                     .set("snippet", hit.snippet())
                     .set("score", String.format("%.4f", hit.score()));
+            // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：父子分段命中时向模型输出父块全文 context，snippet 保留最佳子块片段；代码来源：AI生成
+            if (hit.parentContent() != null && !hit.parentContent().isBlank()) {
+                obj.set("context", hit.parentContent());
+            }
             if (hit.pageNumber() != null) obj.set("pageNumber", hit.pageNumber());
             if (hit.headerBreadcrumb() != null && !hit.headerBreadcrumb().isBlank()) {
                 obj.set("section", hit.headerBreadcrumb());

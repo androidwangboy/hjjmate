@@ -24,6 +24,32 @@ public class WikiProperties {
      */
     private int maxChunkSize = 15000;
 
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：新增父子分段默认策略与父/子块切分参数（参照 dify parent_mode / subchunk_segmentation）；代码来源：AI生成
+    /**
+     * 默认分段策略：{@code generic}（路线 1，单层 chunk）或 {@code parent_child}（路线 2，子块检索、父块上下文）。
+     * KB 级 {@code chunkStrategy} 优先于此全局配置。
+     */
+    private String chunkStrategy = "generic";
+
+    /** 父块最大字符数（parent_child 模式下父块兼作 LLM 消化与上下文单元，默认 6000） */
+    private int parentChunkSize = 6000;
+
+    /** 子块最大字符数（只用于向量检索，默认 600） */
+    private int childChunkSize = 600;
+
+    /** 子块重叠字符数（默认 80） */
+    private int childChunkOverlap = 80;
+
+    // 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：新增父子分段的分隔符配置与合并开关；代码来源：AI生成
+    /** 父块切分分隔符（默认 \n\n 段落分隔符），设为空字符串则纯按字符大小切 */
+    private String parentSeparator = "\n\n";
+
+    /** 子块切分分隔符（默认 \n 换行分隔符），设为空字符串则纯按字符大小切 */
+    private String childSeparator = "\n";
+
+    /** 相邻原子分段是否贪心合并到块大小上限；false 表示严格按分隔符一段一块（超长单段仍按大小切） */
+    private boolean mergeSegmentsBySeparator = true;
+
     /**
      * 同一次 processAllPending 下同时处理的原始材料数上限。
      * <p>

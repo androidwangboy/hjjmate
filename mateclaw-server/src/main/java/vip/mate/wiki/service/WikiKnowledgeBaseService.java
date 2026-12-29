@@ -32,6 +32,9 @@ public class WikiKnowledgeBaseService {
     private final WikiRawMaterialMapper rawMapper;
     private final WikiPageMapper pageMapper;
     private final WikiChunkMapper chunkMapper;
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：注入子块 Mapper 用于知识库删除级联清理；代码来源：AI生成
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private vip.mate.wiki.repository.WikiChildChunkMapper childChunkMapper;
     private final WikiPageCitationMapper citationMapper;
     private final WikiProcessingJobMapper processingJobMapper;
     private final AgentMapper agentMapper;
@@ -450,6 +453,11 @@ public class WikiKnowledgeBaseService {
         int chunkCount = chunkMapper.delete(
                 new LambdaQueryWrapper<WikiChunkEntity>()
                         .eq(WikiChunkEntity::getKbId, id));
+        // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：删除知识库时同步清理子块数据；代码来源：AI生成
+        if (childChunkMapper != null) {
+            childChunkMapper.delete(new LambdaQueryWrapper<vip.mate.wiki.model.WikiChildChunkEntity>()
+                    .eq(vip.mate.wiki.model.WikiChildChunkEntity::getKbId, id));
+        }
 
         int rawCount = rawMapper.delete(
                 new LambdaQueryWrapper<WikiRawMaterialEntity>()

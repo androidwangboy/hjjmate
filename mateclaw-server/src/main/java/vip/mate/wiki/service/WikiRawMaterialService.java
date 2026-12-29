@@ -54,6 +54,9 @@ public class WikiRawMaterialService {
     private WikiPageService pageService;
     /** RFC-013：删除时级联清理 chunk */
     private final WikiChunkService chunkService;
+    // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：注入子块服务用于原文删除级联清理，可选注入不影响既有单测；代码来源：AI生成
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WikiChildChunkService childChunkService;
     private final ImageVisionService imageVisionService;
     private final PdfImageExtractor pdfImageExtractor;
     private final FeatureFlagService featureFlagService;
@@ -513,7 +516,7 @@ public class WikiRawMaterialService {
      */
     @Transactional
     public boolean claimForProcessing(Long id) {
-        WikiRawMaterialEntity entity = rawMapper.selectById(id);
+        WikiRawMaterialEntity entity = rawMapper .selectById(id);
         if (entity == null || !"pending".equals(entity.getProcessingStatus())) {
             return false;
         }
@@ -746,6 +749,10 @@ public class WikiRawMaterialService {
         try {
             if (chunkService != null) {
                 chunkService.deleteByRawId(id);
+            }
+            // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：级联删除原文时同步删除子块；代码来源：AI生成
+            if (childChunkService != null) {
+                childChunkService.deleteByRawId(id);
             }
         } catch (Exception e) {
             log.warn("[Wiki] Failed to cascade-delete chunks for raw={}: {}", id, e.getMessage());

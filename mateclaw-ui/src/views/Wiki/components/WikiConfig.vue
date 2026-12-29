@@ -46,6 +46,72 @@
       </div>
     </div>
 
+    <!-- ①b-ii Chunk strategy (generic / parent-child) -->
+    <!-- 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：新增父子分段配置开关卡片（路线1通用/路线2父子分段），支持切换后一键重新处理存量材料；代码来源：AI生成 -->
+    <div class="config-card">
+      <div class="config-card__head">
+        <div>
+          <div class="config-card__title">{{ t('wiki.configPanel.chunkStrategy') }}</div>
+          <div class="config-card__hint">
+            {{ chunkStrategy === 'parent_child'
+              ? t('wiki.configPanel.chunkStrategyParentChildHint')
+              : t('wiki.configPanel.chunkStrategyGenericHint') }}
+          </div>
+        </div>
+        <button class="btn-save" @click="saveChunkStrategy(false)" :disabled="savingChunkStrategy">
+          {{ savingChunkStrategy ? t('wiki.saving') : t('common.save') }}
+        </button>
+      </div>
+      <div class="ingest-mode-row">
+        <label class="ingest-mode-option" :class="{ 'ingest-mode-option--active': chunkStrategy === 'generic' }">
+          <input type="radio" value="generic" v-model="chunkStrategy" :disabled="savingChunkStrategy" />
+          <span class="ingest-mode-option__label">{{ t('wiki.configPanel.chunkStrategyGeneric') }}</span>
+        </label>
+        <label class="ingest-mode-option" :class="{ 'ingest-mode-option--active': chunkStrategy === 'parent_child' }">
+          <input type="radio" value="parent_child" v-model="chunkStrategy" :disabled="savingChunkStrategy" />
+          <span class="ingest-mode-option__label">{{ t('wiki.configPanel.chunkStrategyParentChild') }}</span>
+        </label>
+      </div>
+      <div v-if="chunkStrategy === 'parent_child'" class="chunk-size-row">
+        <label class="chunk-size-field">
+          <span class="chunk-size-field__label">{{ t('wiki.configPanel.parentChunkSize') }}</span>
+          <input type="number" min="500" step="500" v-model.number="parentChunkSize" :disabled="savingChunkStrategy" />
+        </label>
+        <label class="chunk-size-field">
+          <span class="chunk-size-field__label">{{ t('wiki.configPanel.childChunkSize') }}</span>
+          <input type="number" min="100" step="100" v-model.number="childChunkSize" :disabled="savingChunkStrategy" />
+        </label>
+      </div>
+      <!-- 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：父子分段支持配置父/子分隔符与分段合并开关；代码来源：AI生成 -->
+      <div v-if="chunkStrategy === 'parent_child'" class="chunk-sep-row">
+        <label class="chunk-size-field">
+          <span class="chunk-size-field__label">{{ t('wiki.configPanel.parentSeparator') }}</span>
+          <input type="text" v-model="parentSeparatorInput" placeholder="\n\n" :disabled="savingChunkStrategy" />
+        </label>
+        <label class="chunk-size-field">
+          <span class="chunk-size-field__label">{{ t('wiki.configPanel.childSeparator') }}</span>
+          <input type="text" v-model="childSeparatorInput" placeholder="\n" :disabled="savingChunkStrategy" />
+        </label>
+      </div>
+      <label v-if="chunkStrategy === 'parent_child'" class="entity-toggle chunk-merge-toggle">
+        <input type="checkbox" v-model="mergeSegments" :disabled="savingChunkStrategy" />
+        <span class="entity-toggle__label">{{ t('wiki.configPanel.mergeSegmentsLabel') }}</span>
+      </label>
+      <div v-if="chunkStrategy === 'parent_child'" class="entity-types__hint">
+        {{ t('wiki.configPanel.separatorHint') }}
+      </div>
+      <div class="chunk-reprocess-row">
+        <button
+          class="btn-save btn-save--ghost"
+          @click="saveChunkStrategy(true)"
+          :disabled="savingChunkStrategy || reprocessingAll"
+        >
+          {{ reprocessingAll ? t('wiki.configPanel.reprocessingAll') : t('wiki.configPanel.chunkStrategySaveAndReprocess') }}
+        </button>
+        <span v-if="chunkStrategyNotice" class="chunk-reprocess-hint">{{ chunkStrategyNotice }}</span>
+      </div>
+    </div>
+
     <!-- ①c Entity extraction -->
     <div class="config-card">
       <div class="config-card__head">
@@ -337,6 +403,111 @@ async function saveIngestMode() {
   }
 }
 
+// ── Chunk strategy (generic / parent_child) ──
+// 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：分段策略开关的前端状态、保存与一键重处理逻辑；代码来源：AI生成
+const chunkStrategy = ref<'generic' | 'parent_child'>('generic')
+const parentChunkSize = ref<number>(6000)
+const childChunkSize = ref<number>(600)
+// 分隔符以可见转义形式展示（界面显示 \n\n），保存时还原为真实换行写入 JSON
+// 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：分隔符显示与真实值转换、合并开关状态；代码来源：AI生成
+const parentSeparatorInput = ref('\\n\\n')
+const childSeparatorInput = ref('\\n')
+const mergeSegments = ref(true)
+
+function toDisplaySeparator(raw: string): string {
+  return raw.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')
+}
+
+function fromDisplaySeparator(input: string): string {
+  return (input || '').replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\t/g, '\t')
+}
+const savingChunkStrategy = ref(false)
+const reprocessingAll = ref(false)
+const chunkStrategyNotice = ref('')
+
+function parseConfigContent(raw?: string | null): Record<string, any> {
+  if (!raw) return {}
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch { /* config may be plain text rules */ }
+  return {}
+}
+
+// 优先读取最新保存过的 configContent（store.currentKB.configContent 可能滞后于本次会话内其他保存）
+function readLatestConfig(): Record<string, any> {
+  return parseConfigContent(configContent.value || store.currentKB?.configContent)
+}
+
+async function saveChunkStrategy(reprocessAfter: boolean) {
+  if (!store.currentKB) return
+  savingChunkStrategy.value = true
+  chunkStrategyNotice.value = ''
+  try {
+    const kbId = store.currentKB.id
+    const existingConfig = readLatestConfig()
+    existingConfig.chunkStrategy = chunkStrategy.value
+    if (chunkStrategy.value === 'parent_child') {
+      const p = Number(parentChunkSize.value)
+      const c = Number(childChunkSize.value)
+      if (Number.isFinite(p) && p >= 500) existingConfig.parentChunkSize = Math.floor(p)
+      else delete existingConfig.parentChunkSize
+      if (Number.isFinite(c) && c >= 100) existingConfig.childChunkSize = Math.floor(c)
+      else delete existingConfig.childChunkSize
+      // 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：保存父/子分隔符（转义还原）与合并开关；代码来源：AI生成
+      existingConfig.parentSeparator = fromDisplaySeparator(parentSeparatorInput.value)
+      existingConfig.childSeparator = fromDisplaySeparator(childSeparatorInput.value)
+      existingConfig.mergeSegments = mergeSegments.value
+    } else {
+      delete existingConfig.parentChunkSize
+      delete existingConfig.childChunkSize
+      delete existingConfig.parentSeparator
+      delete existingConfig.childSeparator
+      delete existingConfig.mergeSegments
+    }
+    const serialized = JSON.stringify(existingConfig, null, 2)
+    await wikiApi.updateConfig(kbId, serialized)
+    // 同步本地与服务端最新配置，避免其他卡片保存时覆盖本次写入的 chunkStrategy
+    configContent.value = serialized
+    if (store.currentKB) (store.currentKB as any).configContent = serialized
+    loadStepModels()
+    chunkStrategyNotice.value = t('wiki.configPanel.chunkStrategySaved')
+  } catch (e) {
+    console.error('[WikiConfig] Failed to save chunk strategy', e)
+    savingChunkStrategy.value = false
+    return
+  } finally {
+    savingChunkStrategy.value = false
+  }
+  if (reprocessAfter) await reprocessAllRaw()
+}
+
+async function reprocessAllRaw() {
+  if (!store.currentKB) return
+  if (!window.confirm(t('wiki.configPanel.chunkStrategyReprocessConfirm'))) return
+  const kbId = store.currentKB.id
+  reprocessingAll.value = true
+  chunkStrategyNotice.value = ''
+  try {
+    const res: any = await wikiApi.listRaw(kbId)
+    const raws: any[] = res.data || []
+    const ids = raws.map(r => String(r.id)).filter(Boolean)
+    // 后端单批上限 500（MAX_RAW_BATCH），按 500 分批提交，ID 保持字符串避免 Snowflake 精度丢失
+    let processed = 0
+    for (let i = 0; i < ids.length; i += 500) {
+      const r: any = await wikiApi.batchReprocessRaw(kbId, { ids: ids.slice(i, i + 500), force: true })
+      processed += Number(r.data?.processed ?? 0)
+    }
+    await store.fetchRawMaterials(kbId)
+    chunkStrategyNotice.value = t('wiki.configPanel.chunkStrategyReprocessed', { count: processed })
+  } catch (e) {
+    console.error('[WikiConfig] Failed to reprocess raw materials', e)
+    chunkStrategyNotice.value = t('wiki.configPanel.chunkStrategyReprocessFailed')
+  } finally {
+    reprocessingAll.value = false
+  }
+}
+
 // ── Entity extraction ──
 // Opt-in named-entity knowledge graph extraction. Off by default because it
 // adds an LLM call per chunk on top of the page pipeline.
@@ -431,9 +602,36 @@ function loadStepModels() {
   entityExtractionEnabled.value = false
   entityTypes.value = []
   relationSchema.value = []
+  // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：加载分段策略与父/子块尺寸配置到界面状态；代码来源：AI生成
+  chunkStrategy.value = 'generic'
+  parentChunkSize.value = 6000
+  childChunkSize.value = 600
+  parentSeparatorInput.value = '\\n\\n'
+  childSeparatorInput.value = '\\n'
+  mergeSegments.value = true
   if (!store.currentKB) return
   try {
-    const cfg = store.currentKB.configContent ? JSON.parse(store.currentKB.configContent) : null
+    const rawCfg = configContent.value || store.currentKB.configContent
+    const cfg = rawCfg ? JSON.parse(rawCfg) : null
+    if (cfg?.chunkStrategy === 'parent_child' || cfg?.chunkStrategy === 'parent-child') {
+      chunkStrategy.value = 'parent_child'
+    }
+    if (Number.isFinite(Number(cfg?.parentChunkSize)) && Number(cfg?.parentChunkSize) > 0) {
+      parentChunkSize.value = Number(cfg.parentChunkSize)
+    }
+    if (Number.isFinite(Number(cfg?.childChunkSize)) && Number(cfg?.childChunkSize) > 0) {
+      childChunkSize.value = Number(cfg.childChunkSize)
+    }
+    // 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：加载 KB 配置中的分隔符与合并开关到界面；代码来源：AI生成
+    if (cfg?.parentSeparator !== undefined && cfg?.parentSeparator !== null) {
+      parentSeparatorInput.value = toDisplaySeparator(String(cfg.parentSeparator))
+    }
+    if (cfg?.childSeparator !== undefined && cfg?.childSeparator !== null) {
+      childSeparatorInput.value = toDisplaySeparator(String(cfg.childSeparator))
+    }
+    if (typeof cfg?.mergeSegments === 'boolean') {
+      mergeSegments.value = cfg.mergeSegments
+    }
     if (cfg?.stepModels) {
       for (const key of stepKeys) {
         const fullKey = `heavy_ingest.${key}`
@@ -737,4 +935,24 @@ loadProviderNames().then(() => {
   font-weight: 600;
 }
 .ingest-mode-option__label { line-height: 1; }
+
+/* Chunk strategy size inputs + reprocess hint */
+.chunk-size-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.chunk-size-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--mc-text-tertiary); }
+.chunk-size-field input {
+  width: 140px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--mc-text-primary);
+  background: var(--mc-bg-elevated);
+  border: 1px solid var(--mc-border);
+  border-radius: 6px;
+}
+.chunk-size-field input:focus { outline: none; border-color: var(--mc-primary); }
+.chunk-reprocess-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.chunk-reprocess-hint { font-size: 11px; color: var(--mc-text-tertiary); line-height: 1.4; }
+.chunk-sep-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.chunk-sep-row .chunk-size-field input { font-family: 'JetBrains Mono', Consolas, monospace; }
+.chunk-merge-toggle { font-size: 12px; color: var(--mc-text-secondary); }
 </style>
