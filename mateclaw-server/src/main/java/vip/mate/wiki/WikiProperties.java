@@ -50,6 +50,13 @@ public class WikiProperties {
     /** 相邻原子分段是否贪心合并到块大小上限；false 表示严格按分隔符一段一块（超长单段仍按大小切） */
     private boolean mergeSegmentsBySeparator = true;
 
+    // 修改人:祝奔；时间：2026-12-29T08:16:32.000Z；修改原因/内容：新增标题分组父块切分开关与标题行最大字符数，用于「标题+条件列表」结构化文档；代码来源：AI生成
+    /** parent_child 模式下是否启用标题分组父块切分（独立单行短标题作父块起点，标题与后续条件合并为一个父块）；默认 false 保持通用切分行为 */
+    private boolean parentHeadingGroup = false;
+
+    /** 标题分组模式下的标题行最大字符数（超过则视为正文，避免把长段误判为标题） */
+    private int parentHeadingMaxChars = 100;
+
     /**
      * 同一次 processAllPending 下同时处理的原始材料数上限。
      * <p>

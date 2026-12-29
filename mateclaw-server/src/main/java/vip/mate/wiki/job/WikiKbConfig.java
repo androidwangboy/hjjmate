@@ -128,4 +128,11 @@ public class WikiKbConfig {
 
     /** 是否合并相邻分段至块大小上限；null 用全局默认（true） */
     private Boolean mergeSegments;
+
+    // 修改人:祝奔；时间：2026-12-29T08:16:32.000Z；修改原因/内容：KB 级支持标题分组父块切分开关与标题最大字符数；代码来源：AI生成
+    /** 是否启用标题分组父块切分；null 用全局默认（false） */
+    private Boolean parentHeadingGroup;
+
+    /** 标题分组模式下的标题行最大字符数；null 用全局默认 */
+    private Integer parentHeadingMaxChars;
 }

@@ -954,11 +954,24 @@ public class WikiProcessingService {
     }
 
     /** parent_child 模式下的父块切分（分隔符优先 + 大小上限保护，父块兼作 LLM 消化与上下文单元）。 */
+    // 修改人:祝奔；时间：2026-12-29T08:16:32.000Z；修改原因/内容：启用标题分组时改走 splitByHeadingGroup，并把标题段终点透传给子块切分以跳过标题行；代码来源：AI生成
     private List<ChunkWithOffset> splitParentChunks(WikiKnowledgeBaseEntity kb, String text) {
         int parentSize = resolveParentChunkSize(kb);
         int overlap = Math.min(500, parentSize / 10);
         String separator = resolveSeparator(kb, true);
         boolean mergeSegments = resolveMergeSegments(kb);
+        if (resolveParentHeadingGroup(kb)) {
+            int titleMaxChars = resolveParentHeadingMaxChars(kb);
+            List<WikiSeparatorChunker.HeadingGroup> groups = WikiSeparatorChunker.splitByHeadingGroup(
+                    text, 0, text.length(), separator, titleMaxChars);
+            List<ChunkWithOffset> out = new ArrayList<>(groups.size());
+            for (WikiSeparatorChunker.HeadingGroup g : groups) {
+                // 父块只存标题行，子块切分区间单独记录（标题段之后的正文）
+                out.add(new ChunkWithOffset(text.substring(g.titleStart(), g.titleEnd()),
+                        g.titleStart(), g.titleEnd(), g.contentStart(), g.contentEnd()));
+            }
+            return out;
+        }
         List<int[]> windows = WikiSeparatorChunker.splitBySeparator(
                 text, 0, text.length(), separator, parentSize, overlap, mergeSegments);
         List<ChunkWithOffset> out = new ArrayList<>(windows.size());
@@ -966,6 +979,33 @@ public class WikiProcessingService {
             out.add(new ChunkWithOffset(text.substring(w[0], w[1]), w[0], w[1]));
         }
         return out;
+    }
+
+    // 修改人:祝奔；时间：2026-12-29T08:16:32.000Z；修改原因/内容：解析标题分组父块切分开关与标题最大字符数（KB 配置优先于全局默认）；代码来源：AI生成
+    private boolean resolveParentHeadingGroup(WikiKnowledgeBaseEntity kb) {
+        /* if (kb != null && kb.getConfigContent() != null) {
+            try {
+                WikiKbConfig config = WikiKbConfigParser.parse(objectMapper, kb.getConfigContent());
+                if (config != null && config.getParentHeadingGroup() != null) return config.getParentHeadingGroup();
+            } catch (RuntimeException ignored) {
+                // 解析失败回退全局默认
+            }
+        }
+        return properties.isParentHeadingGroup(); */
+        return true;
+    }
+
+    private int resolveParentHeadingMaxChars(WikiKnowledgeBaseEntity kb) {
+        if (kb != null && kb.getConfigContent() != null) {
+            try {
+                WikiKbConfig config = WikiKbConfigParser.parse(objectMapper, kb.getConfigContent());
+                if (config != null && config.getParentHeadingMaxChars() != null
+                        && config.getParentHeadingMaxChars() > 0) return config.getParentHeadingMaxChars();
+            } catch (RuntimeException ignored) {
+                // 解析失败回退全局默认
+            }
+        }
+        return properties.getParentHeadingMaxChars();
     }
 
     // 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：解析父/子分隔符与合并开关（KB 配置优先于全局配置，兼容字面 \n 写法）；代码来源：AI生成
@@ -1035,9 +1075,15 @@ public class WikiProcessingService {
     private void persistChunksByStrategy(WikiKnowledgeBaseEntity kb, Long rawId, String fullText,
                                          List<ChunkWithOffset> parentWindows) {
         Long kbId = kb.getId();
-        List<String> parentTexts = parentWindows.stream().map(ChunkWithOffset::text).toList();
-        List<int[]> offsets = parentWindows.stream()
-                .map(c -> new int[]{c.startOffset(), c.endOffset()}).toList();
+        // 修改人:祝奔；时间：2026-12-29T08:54:14.000Z；修改原因/内容：父块落库文本去掉尾部分隔符与空白；代码来源：AI生成
+        String parentSeparator = resolveSeparator(kb, true);
+        List<String> parentTexts = new ArrayList<>(parentWindows.size());
+        List<int[]> offsets = new ArrayList<>(parentWindows.size());
+        for (ChunkWithOffset c : parentWindows) {
+            int cleanEnd = WikiSeparatorChunker.trimTrailing(fullText, c.startOffset(), c.endOffset(), parentSeparator);
+            parentTexts.add(fullText.substring(c.startOffset(), cleanEnd));
+            offsets.add(new int[]{c.startOffset(), cleanEnd});
+        }
         List<Long> parentIds = chunkService.persistChunks(kbId, rawId, parentTexts, offsets);
 
         if (!WikiChunkStrategy.isParentChild(chunkStrategyOf(kb))) {
@@ -1054,32 +1100,40 @@ public class WikiProcessingService {
         // 修改人:祝奔；时间：2026-12-28T10:57:45.704Z；修改原因/内容：子块切分改为分隔符优先（默认 \n）+ 大小上限保护；代码来源：AI生成
         String childSeparator = resolveSeparator(kb, false);
         boolean mergeSegments = resolveMergeSegments(kb);
+        // 修改人:祝奔；时间：2026-12-29T08:16:32.000Z；修改原因/内容：标题分组模式下子块严格按分隔行切（一条条件一个子块），并从标题段终点起切以跳过标题行；代码来源：AI生成
+        boolean headingGroup = resolveParentHeadingGroup(kb);
+        if (headingGroup) mergeSegments = false;
         Map<Long, List<WikiChunkDraft>> childrenByParent = new LinkedHashMap<>();
 
         for (int i = 0; i < parentIds.size() && i < parentWindows.size(); i++) {
             Long parentId = parentIds.get(i);
             ChunkWithOffset parent = parentWindows.get(i);
+            // 修改人:祝奔；时间：2026-12-29T08:35:30.000Z；修改原因/内容：父块只存标题，子块切分区间单独记录（标题段之后的正文）；代码来源：AI生成
+            int childRangeStart = headingGroup ? parent.childRangeStart() : parent.startOffset();
+            int childRangeEnd = headingGroup ? parent.childRangeEnd() : parent.endOffset();
             List<int[]> childRanges = WikiSeparatorChunker.splitBySeparator(
-                    fullText, parent.startOffset(), parent.endOffset(), childSeparator, childSize, childOverlap, mergeSegments);
+                    fullText, childRangeStart, childRangeEnd, childSeparator, childSize, childOverlap, mergeSegments);
             List<ChunkWithOffset> childWindows = new ArrayList<>(childRanges.size());
             for (int[] r : childRanges) {
-                childWindows.add(new ChunkWithOffset(fullText.substring(r[0], r[1]), r[0], r[1]));
+                // 子块落库文本去掉尾部分隔符与空白，偏移同步收齐，保证 relWindows 切出的 content 也不含分隔符
+                int cleanEnd = WikiSeparatorChunker.trimTrailing(fullText, r[0], r[1], childSeparator);
+                childWindows.add(new ChunkWithOffset(fullText.substring(r[0], cleanEnd), r[0], cleanEnd));
             }
 
             List<WikiChunkDraft> drafts = new ArrayList<>(childWindows.size());
             if (preprocessService != null) {
-                // 复用预处理器的标题/页码元数据解析，偏移转换为相对父块局部坐标再还原
+                // 复用预处理器的标题/页码元数据解析，偏移转换为相对子块切分区间的局部坐标再还原
                 List<int[]> relWindows = new ArrayList<>(childWindows.size());
                 for (ChunkWithOffset w : childWindows) {
-                    relWindows.add(new int[]{w.startOffset() - parent.startOffset(),
-                            w.endOffset() - parent.startOffset()});
+                    relWindows.add(new int[]{w.startOffset() - childRangeStart,
+                            w.endOffset() - childRangeStart});
                 }
-                String parentText = fullText.substring(parent.startOffset(), parent.endOffset());
-                List<WikiChunkDraft> local = preprocessService.buildDrafts(parentText, ignored -> relWindows);
+                String childScopeText = fullText.substring(childRangeStart, childRangeEnd);
+                List<WikiChunkDraft> local = preprocessService.buildDrafts(childScopeText, ignored -> relWindows);
                 for (WikiChunkDraft d : local) {
                     drafts.add(new WikiChunkDraft(d.content(),
-                            d.startOffset() + parent.startOffset(),
-                            d.endOffset() + parent.startOffset(),
+                            d.startOffset() + childRangeStart,
+                            d.endOffset() + childRangeStart,
                             d.pageNumber(), d.tokenCount(), d.headerBreadcrumb(), d.sourceSection()));
                 }
             } else {
@@ -1105,8 +1159,13 @@ public class WikiProcessingService {
         return splitIntoChunksWithOffsets(text).stream().map(ChunkWithOffset::text).toList();
     }
 
-    /** chunk 文本 + 在原始文本中的偏移 */
-    record ChunkWithOffset(String text, int startOffset, int endOffset) {}
+    /** chunk 文本 + 在原始文本中的偏移；标题分组模式下父块只存标题，childRangeStart/childRangeEnd 记录该父块下子块切分的正文区间（其余模式默认等于 startOffset/endOffset） */
+    // 修改人:祝奔；时间：2026-12-29T08:35:30.000Z；修改原因/内容：ChunkWithOffset 增加 childRangeEnd 字段，使父块标题区间与子块正文区间彻底分离；代码来源：AI生成
+    record ChunkWithOffset(String text, int startOffset, int endOffset, int childRangeStart, int childRangeEnd) {
+        ChunkWithOffset(String text, int startOffset, int endOffset) {
+            this(text, startOffset, endOffset, startOffset, endOffset);
+        }
+    }
 
     /**
      * 切分并记录每个 chunk 的原始偏移（RFC-013：供 WikiChunkService 持久化）

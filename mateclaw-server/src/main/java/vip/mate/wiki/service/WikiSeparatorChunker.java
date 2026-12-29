@@ -27,6 +27,113 @@ public final class WikiSeparatorChunker {
     private WikiSeparatorChunker() {
     }
 
+    /**
+     * 标题分组切分结果：{@code titleStart/titleEnd} 为父块文本区间（仅标题行本身，不含段尾分隔符），
+     * {@code contentStart/contentEnd} 为该标题下的正文区间，供子块切分使用（不含标题行）。
+     * <p>
+     * 无标题组（首个标题之前的内容）时 {@code titleStart/titleEnd} 取首段文本，
+     * {@code contentStart} 等于组起点，保证内容不丢失。
+     */
+    // 修改人:祝奔；时间：2026-12-29T08:35:30.000Z；修改原因/内容：父块改为只存标题，拆出父块文本区间与子块正文区间；代码来源：AI生成
+    public record HeadingGroup(int titleStart, int titleEnd, int contentStart, int contentEnd) {}
+
+    /**
+     * 标题分组切分（父子分段专用，独立于 {@link #splitBySeparator}）：
+     * 按段落分隔符（默认 {@code \n\n}）切原子段，识别「独立单行短标题」作为父块起点，
+     * 父块文本只取标题行本身，标题段之后直到下一个标题之间的正文作为该父块的子块切分区间。
+     * <p>
+     * 典型场景为「诊断名 + 判断条件列表」这类结构化文档：「活动无耐力」「疲惫」各成父块，
+     * 其下 20 / 6 条条件各成子块。正文超长由下游子块切分的大小上限保护处理，无需再切父块。
+     *
+     * @param paragraphSeparator 段落分隔符（空值回退 {@code \n\n}）
+     * @param titleMaxChars      标题行最大字符数（超过则视为正文，避免把长段误判为标题）
+     */
+    // 修改人:祝奔；时间：2026-12-29T08:35:30.000Z；修改原因/内容：重构标题分组切分，父块只存标题并单列子块正文区间；代码来源：AI生成
+    public static List<HeadingGroup> splitByHeadingGroup(String text, int rangeStart, int rangeEnd,
+                                                         String paragraphSeparator, int titleMaxChars) {
+        int startBound = Math.max(0, Math.min(rangeStart, text.length()));
+        int endBound = Math.max(startBound, Math.min(rangeEnd, text.length()));
+        if (startBound >= endBound) return List.of();
+
+        String sep = paragraphSeparator == null || paragraphSeparator.isEmpty() ? "\n\n" : paragraphSeparator;
+        int maxTitle = Math.max(1, titleMaxChars);
+
+        // 1. 切原子段（保留段尾分隔符，保证偏移连续、原文可还原）
+        List<int[]> atoms = new ArrayList<>();
+        int pos = startBound;
+        while (pos < endBound) {
+            int idx = text.indexOf(sep, pos);
+            if (idx < 0 || idx >= endBound) {
+                atoms.add(new int[]{pos, endBound});
+                break;
+            }
+            int atomEnd = Math.min(idx + sep.length(), endBound);
+            if (atomEnd > pos) atoms.add(new int[]{pos, atomEnd});
+            pos = atomEnd;
+            if (atoms.size() > 1_000_000) break; // 防御极端输入
+        }
+        if (atoms.isEmpty()) return List.of();
+
+        // 2. 识别标题段并分组：父块只取标题行，正文区间从标题段之后开始
+        List<HeadingGroup> groups = new ArrayList<>();
+        int curTitleStart = -1, curTitleEnd = -1, curContentStart = -1, curContentEnd = -1;
+        for (int[] atom : atoms) {
+            int[] titleRange = headingContentRange(text, atom[0], atom[1], sep, maxTitle);
+            if (titleRange != null) {
+                if (curContentStart >= 0) {
+                    groups.add(new HeadingGroup(curTitleStart, curTitleEnd, curContentStart, curContentEnd));
+                }
+                curTitleStart = titleRange[0];
+                curTitleEnd = titleRange[1];
+                curContentStart = atom[1]; // 标题段之后（含段尾分隔符）为正文起点
+                curContentEnd = atom[1];
+            } else {
+                if (curContentStart < 0) {
+                    // 首个标题之前的内容：无标题组，父块取首段文本（去尾部分隔符与空白），正文覆盖整组
+                    curTitleStart = atom[0];
+                    curTitleEnd = trimTrailing(text, atom[0], atom[1], sep);
+                    curContentStart = atom[0];
+                }
+                curContentEnd = atom[1];
+            }
+        }
+        if (curContentStart >= 0) {
+            groups.add(new HeadingGroup(curTitleStart, curTitleEnd, curContentStart, curContentEnd));
+        }
+        return groups;
+    }
+
+    /**
+     * 去除区间尾部的重复分隔符与空白，返回纯文本结束偏移（供落库文本不带分隔符）。
+     * 修改人:祝奔；时间：2026-12-29T08:54:14.000Z；修改原因/内容：公开尾部去分隔符工具供父/子块落库复用；代码来源：AI生成
+     */
+    public static int trimTrailing(String text, int start, int end, String separator) {
+        int s = Math.max(0, Math.min(start, text.length()));
+        int e = Math.max(s, Math.min(end, text.length()));
+        String sep = separator == null ? "" : separator;
+        while (!sep.isEmpty() && e - s >= sep.length()
+                && text.regionMatches(e - sep.length(), sep, 0, sep.length())) {
+            e -= sep.length();
+        }
+        while (e > s && Character.isWhitespace(text.charAt(e - 1))) e--;
+        return e;
+    }
+
+    /**
+     * 判断原子段是否为「独立单行短标题」，返回标题纯文本区间 [start, end]（去除段尾分隔符与首尾空白）；
+     * 否则返回 {@code null}。
+     */
+    private static int[] headingContentRange(String text, int start, int end, String sep, int maxTitle) {
+        int e = trimTrailing(text, start, end, sep);
+        int s = start;
+        while (s < e && Character.isWhitespace(text.charAt(s))) s++;
+        if (e <= s || e - s > maxTitle) return null;
+        for (int i = s; i < e; i++) {
+            if (text.charAt(i) == '\n' || text.charAt(i) == '\r') return null;
+        }
+        return new int[]{s, e};
+    }
+
     public static List<int[]> splitBySeparator(String text, int rangeStart, int rangeEnd,
                                                String separator, int maxSize, int overlap,
                                                boolean mergeSegments) {

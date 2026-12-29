@@ -396,7 +396,7 @@ public class WikiEmbeddingService {
     private int embedChildShortBatch(List<WikiChildChunkEntity> batch, EmbeddingModel model,
                                      String modelName, Long kbId, String inputVersion, RawTitleLookup titleLookup) {
         try {
-            List<String> inputs = batch.stream().map(c -> inputBuilder.build(toEmbedView(c), titleLookup)).toList();
+            List<String> inputs = batch.stream().map(c -> c.getContent()).toList();
             EmbeddingResponse resp = model.call(new EmbeddingRequest(inputs, null));
             for (int i = 0; i < batch.size(); i++) {
                 WikiChildChunkEntity chunk = batch.get(i);

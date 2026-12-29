@@ -62,6 +62,12 @@ public final class WikiKbConfigParser {
                 config.setChildSeparator(decodeSeparator(value));
             } else if ("mergeSegments".equals(key)) {
                 config.setMergeSegments(Boolean.valueOf(value));
+            // 修改人:祝奔；时间：2026-12-29T08:16:32.000Z；修改原因/内容：frontmatter 支持标题分组父块切分开关与标题最大字符数；代码来源：AI生成
+            } else if ("parentHeadingGroup".equals(key)) {
+                config.setParentHeadingGroup(Boolean.valueOf(value));
+            } else if ("parentHeadingMaxChars".equals(key)) {
+                Integer parsed = parseIntValue(value);
+                if (parsed != null) config.setParentHeadingMaxChars(parsed);
             } else if ("defaultReadPolicy".equals(key)) {
                 config.setDefaultReadPolicy(value);
             } else if ("useStructuredRoute".equals(key)) {
