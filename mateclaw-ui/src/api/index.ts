@@ -722,13 +722,19 @@ export const modelApi = {
   disableProvider: (providerId: string) => http.post(`/models/${providerId}/disable`),
 
   // ==================== Embedding Model (RFC Embedding UI) ====================
-  listByType: (modelType: 'chat' | 'embedding', modality?: 'vision' | 'video' | 'audio') =>
+  // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：模型列表支持按 rerank 类型筛选，新增 Rerank 测试与系统默认设置 API；代码来源：AI生成
+  listByType: (modelType: 'chat' | 'embedding' | 'rerank', modality?: 'vision' | 'video' | 'audio') =>
     http.get('/models/by-type', { params: { modelType, modality } }),
   testEmbedding: (modelId: string | number) =>
     http.post(`/models/embedding/${modelId}/test`),
   getDefaultEmbedding: () => http.get('/models/embedding/default'),
   setDefaultEmbedding: (modelId: string | number | '') =>
     http.post('/models/embedding/default', { modelId }),
+  testRerank: (modelId: string | number) =>
+    http.post(`/models/rerank/${modelId}/test`),
+  getDefaultRerank: () => http.get('/models/rerank/default'),
+  setDefaultRerank: (modelId: string | number | '') =>
+    http.post('/models/rerank/default', { modelId }),
 }
 
 // ==================== Provider Pool (RFC-009 Phase 4) ====================
@@ -1222,7 +1228,8 @@ export const wikiApi = {
   listBindableKBs: () => http.get('/wiki/knowledge-bases/bindable'),
   createKB: (data: { name: string; description?: string; agentId?: string | number }) =>
     http.post('/wiki/knowledge-bases', data),
-  updateKB: (id: string | number, data: { name?: string; description?: string; embeddingModelId?: string | number | null }) =>
+  // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：updateKB 类型定义支持 rerankModelId 绑定参数；代码来源：AI生成
+  updateKB: (id: string | number, data: { name?: string; description?: string; embeddingModelId?: string | number | null; rerankModelId?: string | number | null }) =>
     http.put(`/wiki/knowledge-bases/${id}`, data),
   deleteKB: (id: number) => http.delete(`/wiki/knowledge-bases/${id}`),
   getConfig: (id: number) => http.get(`/wiki/knowledge-bases/${id}/config`),

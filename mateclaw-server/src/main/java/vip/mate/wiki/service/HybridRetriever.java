@@ -18,6 +18,7 @@ import vip.mate.wiki.repository.WikiChildChunkMapper;
 import vip.mate.wiki.model.WikiPageEntity;
 import vip.mate.wiki.repository.WikiPageMapper;
 import vip.mate.wiki.retrieval.SnippetExtractor;
+import vip.mate.llm.rerank.RerankService;
 
 import java.time.Duration;
 import java.util.*;
@@ -52,7 +53,15 @@ public class HybridRetriever {
     @Autowired(required = false)
     private ObjectMapper objectMapper;
 
-    private static final double RELATION_BOOST = 0.15;
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：字段注入知识库重排序服务，避免改变构造器签名影响既有单测；代码来源：AI生成
+    @Autowired(required = false)
+    private WikiRerankService wikiRerankService;
+
+    private static final int RERANK_MAX_CANDIDATES = 50;
+    private static final int RERANK_MAX_DOC_CHARS = 4000;
+
+    // 修改人:祝奔；时间：2026-12-29T03:54:21.000Z；修改原因/内容：关系扩展候选改为按头部分数相对比例赋值并参与统一排序，替代旧固定 0.15 常量避免尺度失衡；代码来源：AI生成
+    private static final double RELATION_BOOST_RELATIVE = 0.5;
 
     /** Cap how many image references one search hit carries — large pages can have
      *  dozens; we only need a couple of thumbnails for the result panel. */
@@ -116,22 +125,33 @@ public class HybridRetriever {
      * RFC-032: Enhanced search returning PageSearchResult with snippet and matchedBy metadata.
      */
     public List<PageSearchResult> search(Long kbId, String query, String modeStr, int topK) {
+        return search(kbId, query, modeStr, topK, null);
+    }
+
+    // 修改人:祝奔；时间：2026-12-29T03:54:21.000Z；修改原因/内容：方案二闭环——支持 scoreThreshold 在 Rerank 精排后、截断 topK 前过滤；未启用或回退时归一化 RRF 分数并保证 relation_boost 候选公平参与竞争；代码来源：AI生成
+    public List<PageSearchResult> search(Long kbId, String query, String modeStr, int topK, Double scoreThreshold) {
         Mode mode = parseMode(modeStr);
 
         long startNanos = System.nanoTime();
+        if (topK <= 0) {
+            metrics.recordRetrieval(mode.name().toLowerCase(),
+                    Duration.ofNanos(System.nanoTime() - startNanos), 0);
+            return List.of();
+        }
 
+        int recallLimit = rerankCandidateLimit(topK);
         List<RankedItem> semantic = List.of();
         List<RankedItem> keyword = List.of();
 
         if (mode != Mode.KEYWORD && embeddingService.isAvailable()) {
-            semantic = semanticSearch(kbId, query, topK * 3);
+            semantic = semanticSearch(kbId, query, recallLimit);
         }
         if (mode != Mode.SEMANTIC) {
-            keyword = keywordSearch(kbId, query, topK * 3);
+            keyword = keywordSearch(kbId, query, recallLimit);
         }
 
         if (mode == Mode.SEMANTIC && semantic.isEmpty()) {
-            keyword = keywordSearch(kbId, query, topK * 3);
+            keyword = keywordSearch(kbId, query, recallLimit);
         }
 
         List<RankedItem> fused;
@@ -146,20 +166,36 @@ public class HybridRetriever {
         // RFC-032: Relation boost (1-hop expansion on top-3 seeds)
         fused = applyRelationBoost(fused, kbId, topK);
 
-        // Batch-fetch page info (N+1 fix)
-        List<Long> topIds = fused.stream().limit(topK).map(ri -> ri.pageId).toList();
-        if (topIds.isEmpty()) {
+        Map<Long, String> contentCache = new HashMap<>();
+        PageRerankOutcome rerankOutcome = applyPageRerank(kbId, query, fused, topK, contentCache);
+        List<RankedItem> ordered = rerankOutcome.applied()
+                ? rerankOutcome.items()
+                : normalizeFallbackScores(rerankOutcome.items());
+        ordered = ordered.stream()
+                .sorted(Comparator.comparingDouble(RankedItem::score).reversed())
+                .toList();
+
+        double threshold = scoreThreshold == null ? 0d : Math.max(0d, Math.min(1d, scoreThreshold));
+        List<RankedItem> filtered = threshold > 0
+                ? ordered.stream().filter(ri -> ri.score() >= threshold).toList()
+                : ordered;
+
+        // Batch-fetch page info (N+1 fix)；预留余量以便跳过系统页后仍能补足 topK
+        int liteFetchLimit = Math.min(filtered.size(), Math.max(topK * 4, 30));
+        List<Long> candidateIds = filtered.stream().limit(liteFetchLimit).map(ri -> ri.pageId).toList();
+        if (candidateIds.isEmpty()) {
             metrics.recordRetrieval(mode.name().toLowerCase(),
                     Duration.ofNanos(System.nanoTime() - startNanos), 0);
             return List.of();
         }
 
-        Map<Long, WikiPageLite> liteMap = pageMapper.selectBatchLite(topIds)
+        Map<Long, WikiPageLite> liteMap = pageMapper.selectBatchLite(candidateIds)
             .stream().collect(Collectors.toMap(WikiPageLite::id, p -> p));
 
         // Build result with snippets
         List<PageSearchResult> results = new ArrayList<>();
-        for (RankedItem ri : fused.stream().limit(topK).toList()) {
+        for (RankedItem ri : filtered) {
+            if (results.size() >= topK) break;
             WikiPageLite lite = liteMap.get(ri.pageId);
             if (lite == null) continue;
             // RFC-051 PR-2: hide system pages (overview / log) from search results.
@@ -167,17 +203,17 @@ public class HybridRetriever {
 
             String snippet = null;
             List<ImageRef> imageRefs = List.of();
-            if (!ri.matchedBy.contains("relation_boost")) {
-                String content = pageMapper.selectContentById(ri.pageId);
-                if (content != null) {
-                    snippet = SnippetExtractor.extract(content, query);
-                    // Surface up to N image references inline with the hit so the UI
-                    // can render thumbnails without re-fetching the page body.
-                    List<ImageRef> all = contentNormalizer.extractImageRefs(content);
-                    imageRefs = all.size() > MAX_IMAGE_REFS_PER_HIT
-                            ? all.subList(0, MAX_IMAGE_REFS_PER_HIT)
-                            : all;
-                }
+            String content = contentCache.containsKey(ri.pageId)
+                    ? contentCache.get(ri.pageId)
+                    : pageMapper.selectContentById(ri.pageId);
+            if (content != null) {
+                snippet = SnippetExtractor.extract(content, query);
+                // Surface up to N image references inline with the hit so the UI
+                // can render thumbnails without re-fetching the page body.
+                List<ImageRef> all = contentNormalizer.extractImageRefs(content);
+                imageRefs = all.size() > MAX_IMAGE_REFS_PER_HIT
+                        ? all.subList(0, MAX_IMAGE_REFS_PER_HIT)
+                        : all;
             }
 
             String reason = buildReason(lite, ri.matchedBy, query);
@@ -211,20 +247,20 @@ public class HybridRetriever {
     /**
      * Chunk-level semantic search.
      */
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：分块语义检索在返回 topK 前支持 Rerank 模型重排（通用与父子分段均支持）；代码来源：AI生成
     public List<ChunkHit> searchChunks(Long kbId, String query, int topK) {
         if (!embeddingService.isAvailable()) return List.of();
 
         float[] queryVec = embeddingService.embedQuery(kbId, query);
         if (queryVec == null) return List.of();
 
-        // 修改人:祝奔；时间：2026-12-28T03:23:36.751Z；修改原因/内容：parent_child 策略走子块检索并回溯父块上下文；代码来源：AI生成
         if (isParentChildKb(kbId) && childChunkMapper != null) {
-            return searchChildChunksThenParent(kbId, queryVec, topK);
+            return searchChildChunksThenParent(kbId, query, queryVec, topK);
         }
 
         List<WikiChunkEntity> allChunks = chunkService.listByKbId(kbId);
 
-        return allChunks.stream()
+        List<ChunkHit> candidates = allChunks.stream()
                 .filter(c -> c.getEmbedding() != null)
                 .map(c -> {
                     float[] chunkVec = WikiEmbeddingService.bytesToFloats(c.getEmbedding());
@@ -236,8 +272,22 @@ public class HybridRetriever {
                             c.getPageNumber(), c.getHeaderBreadcrumb());
                 })
                 .sorted(Comparator.comparingDouble(ChunkHit::score).reversed())
-                .limit(topK)
+                .limit(rerankCandidateLimit(topK))
                 .toList();
+
+        if (wikiRerankService == null || candidates.isEmpty()) {
+            return candidates.stream().limit(topK).toList();
+        }
+        Map<Long, String> fullContentById = new HashMap<>();
+        for (WikiChunkEntity c : allChunks) {
+            fullContentById.putIfAbsent(c.getId(), c.getContent());
+        }
+        // 修改人:祝奔；时间：2026-12-29T06:04:54.000Z；修改原因/内容：方案一——通用分块级 rerank 文档复用 buildRerankDocument 的 query 居中窗口，避免长 chunk 硬截前 4000 字丢失命中位置；代码来源：AI生成
+        List<String> docs = candidates.stream()
+                .map(h -> buildRerankDocument(h.headerBreadcrumb(), null,
+                        fullContentById.getOrDefault(h.chunkId(), h.contextText()), query))
+                .toList();
+        return applyChunkRerank(kbId, query, candidates, docs, topK);
     }
 
     /**
@@ -263,7 +313,7 @@ public class HybridRetriever {
      * 父子分段检索（参照 dify format_retrieval_documents）：子块向量余弦 → 按父块分组去重 →
      * 父块分数取命中子块最高分（max_score）→ 批量取父块全文作为上下文，snippet 保留最佳子块片段。
      */
-    private List<ChunkHit> searchChildChunksThenParent(Long kbId, float[] queryVec, int topK) {
+    private List<ChunkHit> searchChildChunksThenParent(Long kbId, String query, float[] queryVec, int topK) {
         List<WikiChildChunkEntity> allChildren = childChunkMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<WikiChildChunkEntity>()
                         .eq(WikiChildChunkEntity::getKbId, kbId));
@@ -289,7 +339,7 @@ public class HybridRetriever {
 
         List<Map.Entry<Long, ChildGroup>> ranked = byParent.entrySet().stream()
                 .sorted((a, b) -> Float.compare(b.getValue().maxScore, a.getValue().maxScore))
-                .limit(topK)
+                .limit(rerankCandidateLimit(topK))
                 .toList();
         if (ranked.isEmpty()) return List.of();
 
@@ -300,6 +350,7 @@ public class HybridRetriever {
         }
 
         List<ChunkHit> results = new ArrayList<>();
+        List<String> docs = new ArrayList<>();
         for (Map.Entry<Long, ChildGroup> e : ranked) {
             Long parentId = e.getKey();
             WikiChunkEntity parent = parentMap.get(parentId);
@@ -314,8 +365,12 @@ public class HybridRetriever {
             // chunkId 取父块 ID，保证按 chunkId 回查父块表的消费方（citation/compile）可用
             results.add(new ChunkHit(parent.getId(), parent.getRawId(), snippet, e.getValue().maxScore,
                     pageNumber, breadcrumb, parentId, parent.getContent()));
+            // 修改人:祝奔；时间：2026-12-29T06:04:54.000Z；修改原因/内容：方案一——父子分段 rerank 文档复用 buildRerankDocument 的 query 居中窗口，bestChild 文本置前并叠加围绕 query 命中的父块片段，避免长父块硬截前 4000 字丢失命中；代码来源：AI生成
+            String childTextForRerank = bestChild.getContent() != null ? bestChild.getContent() : "";
+            String parentTextForRerank = parent.getContent() != null ? parent.getContent() : "";
+            docs.add(buildRerankDocument(breadcrumb, childTextForRerank, parentTextForRerank, query));
         }
-        return results;
+        return applyChunkRerank(kbId, query, results, docs, topK);
     }
 
     private record ScoredChild(WikiChildChunkEntity child, float score) {}
@@ -489,19 +544,16 @@ public class HybridRetriever {
 
         if (rawScoreMap.isEmpty()) return hits;
 
-        // Choose boost magnitude per candidate: legacy flat constant or normalized × λ.
+        // 修改人:祝奔；时间：2026-12-29T03:54:21.000Z；修改原因/内容：关联扩展候选分数按当前最高分相对缩放并重新排序混入候选池，使其能进入 Rerank 精排池参与竞争；代码来源：AI生成
+        double maxHitScore = hits.stream().mapToDouble(h -> h.score()).max().orElse(0.0);
+        double maxRaw = rawScoreMap.values().stream().mapToDouble(Double::doubleValue).max().orElse(0.0);
         Map<Long, Double> boostMap = new HashMap<>();
-        if (properties != null && properties.isUseNormalizedRelationBoost()) {
-            double maxRaw = rawScoreMap.values().stream().mapToDouble(Double::doubleValue).max().orElse(0.0);
-            double lambda = Math.max(0, properties.getRelationBoostLambda());
-            if (maxRaw <= 0 || lambda <= 0) {
-                rawScoreMap.forEach((pid, raw) -> boostMap.put(pid, 0.0));
-            } else {
-                final double maxRawF = maxRaw;
-                rawScoreMap.forEach((pid, raw) -> boostMap.put(pid, (raw / maxRawF) * lambda));
-            }
+        if (maxHitScore > 0 && maxRaw > 0) {
+            final double maxRawF = maxRaw;
+            rawScoreMap.forEach((pid, raw) ->
+                    boostMap.put(pid, maxHitScore * RELATION_BOOST_RELATIVE * (raw / maxRawF)));
         } else {
-            rawScoreMap.forEach((pid, raw) -> boostMap.put(pid, RELATION_BOOST));
+            rawScoreMap.keySet().forEach(pid -> boostMap.put(pid, 0.0));
         }
 
         List<RankedItem> expanded = new ArrayList<>(hits);
@@ -510,10 +562,182 @@ public class HybridRetriever {
             String reason = rr == null ? null : formatRelationReason(rr);
             expanded.add(new RankedItem(pid, score, List.of("relation_boost"), reason));
         });
+        expanded.sort(Comparator.comparingDouble(RankedItem::score).reversed());
         return expanded;
     }
 
+    // 修改人:祝奔；时间：2026-12-29T03:54:21.000Z；修改原因/内容：完善页面级与分块级 Rerank 辅助——返回是否真正应用重排、归一化模型分数到 [0,1]、长正文围绕 query 取片段、未打分尾巴统一置 0 防止混入 RRF 低分；代码来源：AI生成
+    private record PageRerankOutcome(List<RankedItem> items, boolean applied) {}
+
+    private int rerankCandidateLimit(int topK) {
+        return Math.min(RERANK_MAX_CANDIDATES, Math.max(topK * 3, 20));
+    }
+
+    private static String truncateForRerank(String text) {
+        if (text == null) return "";
+        return text.length() > RERANK_MAX_DOC_CHARS ? text.substring(0, RERANK_MAX_DOC_CHARS) : text;
+    }
+
+    /** 部分供应商返回 logits（可能为负或 >1），统一归一化到 [0,1] 供阈值过滤与百分比展示使用。 */
+    private static double normalizeRerankScore(double score) {
+        if (Double.isNaN(score) || Double.isInfinite(score)) return 0.0;
+        if (score >= 0.0 && score <= 1.0) return score;
+        return 1.0 / (1.0 + Math.exp(-score));
+    }
+
+    /** 构造重排文档：标题 + 摘要 + 围绕 query 命中的正文片段，避免长文只截前 4000 字漏掉命中位置。 */
+    private static String buildRerankDocument(String title, String summary, String content, String query) {
+        StringBuilder sb = new StringBuilder();
+        if (title != null) sb.append(title);
+        if (summary != null && !summary.isBlank()) sb.append('\n').append(summary);
+
+        String excerpt = "";
+        if (content != null && !content.isBlank()) {
+            String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+            int idx = q.isEmpty() ? -1 : content.toLowerCase(Locale.ROOT).indexOf(q);
+            if (idx < 0 && q.contains(" ")) {
+                for (String token : q.split("\\s+")) {
+                    if (token.length() < 2) continue;
+                    idx = content.toLowerCase(Locale.ROOT).indexOf(token);
+                    if (idx >= 0) break;
+                }
+            }
+            if (idx >= 0) {
+                int start = Math.max(0, idx - 600);
+                int end = Math.min(content.length(), idx + q.length() + 1200);
+                excerpt = content.substring(start, end);
+            } else {
+                excerpt = content;
+            }
+        }
+        sb.append('\n').append(excerpt);
+        return truncateForRerank(sb.toString());
+    }
+
+    /** Rerank 未启用或调用失败回退时，RRF 原始分（~0.016-0.033）按最高分归一化到 (0,1]，避免前端显示 2% 或被阈值误杀。 */
+    private static List<RankedItem> normalizeFallbackScores(List<RankedItem> items) {
+        if (items.isEmpty()) return items;
+        double maxScore = items.stream().mapToDouble(RankedItem::score).max().orElse(0.0);
+        if (maxScore <= 0 || maxScore >= 0.2) return items;
+        final double scale = maxScore;
+        return items.stream()
+                .map(ri -> new RankedItem(ri.pageId, Math.min(1.0, ri.score() / scale), ri.matchedBy, ri.relationReason()))
+                .toList();
+    }
+
+    private PageRerankOutcome applyPageRerank(Long kbId, String query, List<RankedItem> fused, int topK,
+                                              Map<Long, String> contentCache) {
+        if (wikiRerankService == null || fused.isEmpty() || query == null || query.isBlank()) {
+            return new PageRerankOutcome(fused, false);
+        }
+        try {
+            if (wikiRerankService.resolveModel(kbId) == null) return new PageRerankOutcome(fused, false);
+
+            int poolSize = Math.min(fused.size(), Math.max(topK, rerankCandidateLimit(topK)));
+            List<RankedItem> pool = fused.stream().limit(poolSize).toList();
+            List<Long> poolIds = pool.stream().map(ri -> ri.pageId).toList();
+            List<WikiPageLite> lites = pageMapper.selectBatchLite(poolIds);
+            if (lites == null || lites.isEmpty()) return new PageRerankOutcome(fused, false);
+            Map<Long, WikiPageLite> liteMap = lites.stream()
+                    .collect(Collectors.toMap(WikiPageLite::id, p -> p, (a, b) -> a));
+
+            List<WikiPageEntity> contents = pageMapper.selectContentByIds(poolIds);
+            Map<Long, String> fetchedContent = new HashMap<>();
+            if (contents != null) {
+                for (WikiPageEntity p : contents) {
+                    fetchedContent.put(p.getId(), p.getContent());
+                    contentCache.put(p.getId(), p.getContent());
+                }
+            }
+
+            List<RankedItem> eligible = new ArrayList<>();
+            List<String> docs = new ArrayList<>();
+            for (RankedItem ri : pool) {
+                WikiPageLite lite = liteMap.get(ri.pageId);
+                if (lite == null || lite.isSystem()) continue;
+                String body = fetchedContent.get(ri.pageId);
+                if (body == null) body = lite.summary() != null ? lite.summary() : "";
+                eligible.add(ri);
+                docs.add(buildRerankDocument(lite.title(), lite.summary(), body, query));
+            }
+            if (eligible.isEmpty()) return new PageRerankOutcome(fused, false);
+
+            List<RerankService.RerankResult> ranked =
+                    wikiRerankService.rerank(kbId, query, docs, eligible.size());
+            if (ranked == null || ranked.isEmpty()) return new PageRerankOutcome(fused, false);
+
+            List<RankedItem> reordered = new ArrayList<>();
+            boolean[] used = new boolean[eligible.size()];
+            for (RerankService.RerankResult r : ranked) {
+                if (r.index() < 0 || r.index() >= eligible.size() || used[r.index()]) continue;
+                used[r.index()] = true;
+                RankedItem item = eligible.get(r.index());
+                List<String> matchedBy = new ArrayList<>(item.matchedBy);
+                if (!matchedBy.contains("rerank")) matchedBy.add("rerank");
+                reordered.add(new RankedItem(item.pageId, normalizeRerankScore(r.score()), matchedBy, item.relationReason()));
+            }
+            // 模型未返回的候选与池外候选统一置 0 分排在末尾，避免原始 RRF 分（或 1.0）混入 [0,1] 重排分序列
+            for (int i = 0; i < eligible.size(); i++) {
+                if (!used[i]) {
+                    RankedItem item = eligible.get(i);
+                    reordered.add(new RankedItem(item.pageId, 0.0, item.matchedBy, item.relationReason()));
+                }
+            }
+            if (fused.size() > poolSize) {
+                for (RankedItem tail : fused.subList(poolSize, fused.size())) {
+                    reordered.add(new RankedItem(tail.pageId, 0.0, tail.matchedBy, tail.relationReason()));
+                }
+            }
+            return new PageRerankOutcome(reordered, true);
+        } catch (Exception e) {
+            log.warn("[HybridRetriever] Page rerank failed for kbId={}, fallback to original order: {}",
+                    kbId, e.getMessage());
+            return new PageRerankOutcome(fused, false);
+        }
+    }
+
+    private List<ChunkHit> applyChunkRerank(Long kbId, String query, List<ChunkHit> candidates,
+                                            List<String> documents, int topK) {
+        if (wikiRerankService == null || candidates.isEmpty() || query == null || query.isBlank()
+                || documents.size() != candidates.size()) {
+            return candidates.stream().limit(topK).toList();
+        }
+        try {
+            if (wikiRerankService.resolveModel(kbId) == null) {
+                return candidates.stream().limit(topK).toList();
+            }
+            List<String> docs = documents.stream().map(HybridRetriever::truncateForRerank).toList();
+            List<RerankService.RerankResult> ranked =
+                    wikiRerankService.rerank(kbId, query, docs, candidates.size());
+            if (ranked == null || ranked.isEmpty()) {
+                return candidates.stream().limit(topK).toList();
+            }
+            List<ChunkHit> reordered = new ArrayList<>();
+            boolean[] used = new boolean[candidates.size()];
+            for (RerankService.RerankResult r : ranked) {
+                if (r.index() < 0 || r.index() >= candidates.size() || used[r.index()]) continue;
+                used[r.index()] = true;
+                ChunkHit c = candidates.get(r.index());
+                reordered.add(new ChunkHit(c.chunkId(), c.rawId(), c.snippet(), (float) normalizeRerankScore(r.score()),
+                        c.pageNumber(), c.headerBreadcrumb(), c.parentChunkId(), c.parentContent()));
+            }
+            for (int i = 0; i < candidates.size(); i++) {
+                if (!used[i]) {
+                    ChunkHit c = candidates.get(i);
+                    reordered.add(new ChunkHit(c.chunkId(), c.rawId(), c.snippet(), 0.0f,
+                            c.pageNumber(), c.headerBreadcrumb(), c.parentChunkId(), c.parentContent()));
+                }
+            }
+            return reordered.stream().limit(topK).toList();
+        } catch (Exception e) {
+            log.warn("[HybridRetriever] Chunk rerank failed for kbId={}, fallback to original order: {}",
+                    kbId, e.getMessage());
+            return candidates.stream().limit(topK).toList();
+        }
+    }
+
     private String buildReason(WikiPageLite lite, List<String> matchedBy, String query) {
+        if (matchedBy.contains("rerank")) return "Reranked by relevance model";
         if (matchedBy.contains("relation_boost")) return "Structurally related to top search results";
         if (matchedBy.contains("title") && matchedBy.contains("semantic")) return "Title and semantic match";
         if (matchedBy.contains("title")) return "Title match";

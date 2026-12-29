@@ -40,6 +40,12 @@ public interface WikiPageMapper extends BaseMapper<WikiPageEntity> {
             "AND deleted = 0 AND archived = 0</script>")
     List<WikiPageLite> selectBatchLite(@Param("ids") Collection<Long> ids);
 
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：批量查询候选页面正文，供 Rerank 构造文档文本避免逐条 N+1 查询；代码来源：AI生成
+    @Select("<script>SELECT id, content FROM mate_wiki_page " +
+            "WHERE id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> " +
+            "AND deleted = 0</script>")
+    List<WikiPageEntity> selectContentByIds(@Param("ids") Collection<Long> ids);
+
     /**
      * List all pages as lightweight projections (no content).
      */
@@ -87,9 +93,11 @@ public interface WikiPageMapper extends BaseMapper<WikiPageEntity> {
     /**
      * Phase 1 (fast): search only title + summary columns.
      */
+    // 修改人:祝奔；时间：2026-12-29T03:54:21.000Z；修改原因/内容：关键词快路径补充确定性排序，标题命中优先于摘要命中，避免无序 LIMIT 导致排名随机；代码来源：AI生成
     @Select("SELECT id FROM mate_wiki_page " +
             "WHERE kb_id = #{kbId} AND deleted = 0 AND archived = 0 " +
             "AND (LOWER(title) LIKE #{kw} OR LOWER(summary) LIKE #{kw}) " +
+            "ORDER BY (CASE WHEN LOWER(title) LIKE #{kw} THEN 0 ELSE 1 END), CHAR_LENGTH(title), id " +
             "LIMIT #{limit}")
     List<Long> searchFastIds(@Param("kbId") Long kbId,
                               @Param("kw") String kw,
@@ -98,13 +106,14 @@ public interface WikiPageMapper extends BaseMapper<WikiPageEntity> {
     /**
      * Phase 2 (slow): search full content, excluding already-found IDs.
      */
+    // 修改人:祝奔；时间：2026-12-29T03:54:21.000Z；修改原因/内容：正文慢路径补充 ORDER BY id 保证 LIMIT 结果顺序稳定；代码来源：AI生成
     @Select("<script>SELECT id FROM mate_wiki_page " +
             "WHERE kb_id = #{kbId} AND deleted = 0 AND archived = 0 " +
             "AND LOWER(content) LIKE #{kw} " +
             "<if test='excludeIds != null and !excludeIds.isEmpty()'>" +
             "AND id NOT IN <foreach collection='excludeIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
             "</if> " +
-            "LIMIT #{limit}</script>")
+            "ORDER BY id LIMIT #{limit}</script>")
     List<Long> searchContentIds(@Param("kbId") Long kbId,
                                  @Param("kw") String kw,
                                  @Param("excludeIds") List<Long> excludeIds,

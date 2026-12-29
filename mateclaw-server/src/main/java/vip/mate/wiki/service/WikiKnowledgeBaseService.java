@@ -337,6 +337,17 @@ public class WikiKnowledgeBaseService {
         kbMapper.updateById(entity);
     }
 
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：新增知识库绑定/解绑 Rerank 模型方法，null 表示解绑；代码来源：AI生成
+    @Transactional
+    public void updateRerankModelId(Long id, Long rerankModelId) {
+        WikiKnowledgeBaseEntity entity = kbMapper.selectById(id);
+        if (entity == null) {
+            throw new IllegalArgumentException("Knowledge base not found: " + id);
+        }
+        entity.setRerankModelId(rerankModelId);
+        kbMapper.updateById(entity);
+    }
+
     @Transactional
     public void updateConfig(Long id, String configContent) {
         WikiKnowledgeBaseEntity entity = kbMapper.selectById(id);

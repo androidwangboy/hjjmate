@@ -46,7 +46,8 @@ public class DefaultDifyKnowledgeRetrievalPort implements DifyKnowledgeRetrieval
             if (kbId == null) continue;
             // 工作区隔离：只允许检索当前工作区可见的知识库。
             if (kbNames != null && !kbNames.containsKey(kbId)) continue;
-            List<PageSearchResult> hits = hybridRetriever.search(kbId, request.query(), mode, topK);
+            // 修改人:祝奔；时间：2026-12-29T03:54:21.000Z；修改原因/内容：将相似度阈值传入 HybridRetriever，在 Rerank 精排后、截断 topK 前过滤，避免低分候选先占满名额；代码来源：AI生成
+            List<PageSearchResult> hits = hybridRetriever.search(kbId, request.query(), mode, topK, threshold);
             if (hits == null) continue;
             for (PageSearchResult hit : hits) {
                 if (hit == null || hit.score() < threshold) continue;

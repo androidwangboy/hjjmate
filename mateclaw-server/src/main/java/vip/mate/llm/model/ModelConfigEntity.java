@@ -62,10 +62,11 @@ public class ModelConfigEntity {
 
     private Boolean isDefault;
 
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：模型类型注释补充 rerank 重排序类型；代码来源：AI生成
     /**
-     * 模型类型：chat（默认，LLM 对话） / embedding（文本向量化）
+     * 模型类型：chat（默认，LLM 对话） / embedding（文本向量化） / rerank（重排序）
      * <p>
-     * 参考 Dify 的 ModelType 抽象：允许同一 Provider 下同时管理 chat 和 embedding 两类模型，
+     * 参考 Dify 的 ModelType 抽象：允许同一 Provider 下同时管理 chat、embedding 和 rerank 等类型模型，
      * API Key 共用（存于 mate_model_provider）。
      */
     private String modelType;

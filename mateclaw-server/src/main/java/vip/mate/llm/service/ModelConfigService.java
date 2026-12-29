@@ -13,6 +13,7 @@ import vip.mate.llm.repository.ModelConfigMapper;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import org.springframework.context.ApplicationEventPublisher;
 
 /**
@@ -196,10 +197,13 @@ public class ModelConfigService {
         }
     }
 
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：按供应商查默认对话模型时过滤 chat 类型；代码来源：AI生成
     public ModelConfigEntity getDefaultModelByProvider(String providerId) {
         return modelConfigMapper.selectOne(new LambdaQueryWrapper<ModelConfigEntity>()
                 .eq(ModelConfigEntity::getProvider, providerId)
                 .eq(ModelConfigEntity::getIsDefault, true)
+                .and(w -> w.isNull(ModelConfigEntity::getModelType)
+                           .or().eq(ModelConfigEntity::getModelType, "chat"))
                 .last("LIMIT 1"));
     }
 
@@ -240,9 +244,19 @@ public class ModelConfigService {
                                            .last("LIMIT 1"));
     }
 
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：新增 rerank 模型类型支持，非 chat 模型强制不占用系统默认对话模型标记；代码来源：AI生成
+    public static boolean isChatModelType(String modelType) {
+        return modelType == null || "chat".equals(modelType);
+    }
+
     public ModelConfigEntity createModel(ModelConfigEntity entity) {
         validateModel(entity, null);
-        if (Boolean.TRUE.equals(entity.getIsDefault())) {
+        if (!StringUtils.hasText(entity.getModelType())) {
+            entity.setModelType(ModelDiscoveryService.isRerankModelId(entity.getModelName()) ? "rerank" : "chat");
+        }
+        if (!isChatModelType(entity.getModelType())) {
+            entity.setIsDefault(false);
+        } else if (Boolean.TRUE.equals(entity.getIsDefault())) {
             clearDefaultFlag();
         }
         if (entity.getEnabled() == null) {
@@ -263,10 +277,13 @@ public class ModelConfigService {
     public ModelConfigEntity updateModel(ModelConfigEntity entity) {
         ModelConfigEntity existing = getModel(entity.getId());
         validateModel(entity, existing.getId());
-        if (Boolean.TRUE.equals(entity.getIsDefault())) {
+        String effectiveType = StringUtils.hasText(entity.getModelType()) ? entity.getModelType() : existing.getModelType();
+        if (!isChatModelType(effectiveType)) {
+            entity.setIsDefault(false);
+        } else if (Boolean.TRUE.equals(entity.getIsDefault())) {
             clearDefaultFlag();
         }
-        if (existing.getIsDefault() && Boolean.FALSE.equals(entity.getEnabled())) {
+        if (Boolean.TRUE.equals(existing.getIsDefault()) && Boolean.FALSE.equals(entity.getEnabled())) {
             throw new MateClawException("err.llm.cannot_disable_default", "默认模型不能被禁用，请先切换默认模型");
         }
         modelConfigMapper.updateById(entity);
@@ -277,7 +294,7 @@ public class ModelConfigService {
 
     public void deleteModel(Long id) {
         ModelConfigEntity entity = getModel(id);
-        if (Boolean.TRUE.equals(entity.getIsDefault())) {
+        if (isChatModelType(entity.getModelType()) && Boolean.TRUE.equals(entity.getIsDefault())) {
             throw new MateClawException("err.llm.cannot_delete_default", "默认模型不能删除，请先切换默认模型");
         }
         modelConfigMapper.deleteById(id);
@@ -286,6 +303,12 @@ public class ModelConfigService {
     }
 
     public ModelConfigEntity addModelToProvider(String providerId, String modelId, String displayName, boolean builtin) {
+        String inferredType = ModelDiscoveryService.isRerankModelId(modelId) ? "rerank" : "chat";
+        return addModelToProvider(providerId, modelId, displayName, builtin, inferredType);
+    }
+
+    public ModelConfigEntity addModelToProvider(String providerId, String modelId, String displayName,
+                                               boolean builtin, String modelType) {
         if (!StringUtils.hasText(providerId) || !StringUtils.hasText(modelId)) {
             throw new MateClawException("err.llm.provider_model_required", "Provider 和模型标识不能为空");
         }
@@ -307,6 +330,9 @@ public class ModelConfigService {
         entity.setBuiltin(builtin);
         entity.setEnabled(true);
         entity.setIsDefault(false);
+        entity.setModelType(StringUtils.hasText(modelType)
+                ? modelType
+                : (ModelDiscoveryService.isRerankModelId(modelId) ? "rerank" : "chat"));
         modelConfigMapper.insert(entity);
         ensureDefaultExists();
         publishConfigChanged("provider-model-added");
@@ -363,8 +389,12 @@ public class ModelConfigService {
         publishConfigChanged("provider-models-deleted");
     }
 
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：默认对话模型设置与兜底逻辑限定 chat 类型，避免 rerank/embedding 被设为默认对话模型；代码来源：AI生成
     public ModelConfigEntity setDefaultModel(Long id) {
         ModelConfigEntity entity = getModel(id);
+        if (!isChatModelType(entity.getModelType())) {
+            throw new MateClawException("err.llm.non_chat_default", "非对话模型不能设为默认对话模型");
+        }
         if (!Boolean.TRUE.equals(entity.getEnabled())) {
             throw new MateClawException("err.llm.only_enabled_default", "只有启用状态的模型才能设为默认");
         }
@@ -383,6 +413,9 @@ public class ModelConfigService {
         if (entity == null) {
             throw new MateClawException("err.llm.model_not_found", "模型不存在: " + providerId + "/" + modelName);
         }
+        if (!isChatModelType(entity.getModelType())) {
+            throw new MateClawException("err.llm.non_chat_default", "非对话模型不能设为默认对话模型");
+        }
         if (!Boolean.TRUE.equals(entity.getEnabled())) {
             // Auto-enable when setting as default (e.g. local Ollama models)
             entity.setEnabled(true);
@@ -399,6 +432,8 @@ public class ModelConfigService {
             ModelConfigEntity entity = modelConfigMapper.selectOne(new LambdaQueryWrapper<ModelConfigEntity>()
                     .eq(ModelConfigEntity::getModelName, agentModelName)
                     .eq(ModelConfigEntity::getEnabled, true)
+                    .and(w -> w.isNull(ModelConfigEntity::getModelType)
+                               .or().eq(ModelConfigEntity::getModelType, "chat"))
                     .last("LIMIT 1"));
             if (entity != null) {
                 return entity;
@@ -422,8 +457,12 @@ public class ModelConfigService {
                 .eq(ModelConfigEntity::getProvider, provider)
                 .eq(ModelConfigEntity::getModelName, modelName)
                 .eq(ModelConfigEntity::getEnabled, true)
+                .and(w -> w.isNull(ModelConfigEntity::getModelType)
+                           .or().eq(ModelConfigEntity::getModelType, "chat"))
                 .last("LIMIT 1"));
     }
+
+    private static final Set<String> ALLOWED_MODEL_TYPES = Set.of("chat", "embedding", "rerank", "image", "model3d");
 
     private void validateModel(ModelConfigEntity entity, Long currentId) {
         if (!StringUtils.hasText(entity.getName())) {
@@ -434,6 +473,9 @@ public class ModelConfigService {
         }
         if (!StringUtils.hasText(entity.getModelName())) {
             throw new MateClawException("err.llm.id_required", "模型标识不能为空");
+        }
+        if (StringUtils.hasText(entity.getModelType()) && !ALLOWED_MODEL_TYPES.contains(entity.getModelType())) {
+            throw new MateClawException("err.llm.invalid_model_type", "不支持的模型类型: " + entity.getModelType());
         }
         ModelConfigEntity duplicate = modelConfigMapper.selectOne(new LambdaQueryWrapper<ModelConfigEntity>()
                 .eq(ModelConfigEntity::getProvider, entity.getProvider())
@@ -448,7 +490,9 @@ public class ModelConfigService {
 
     private void clearDefaultFlag() {
         List<ModelConfigEntity> defaults = modelConfigMapper.selectList(new LambdaQueryWrapper<ModelConfigEntity>()
-                .eq(ModelConfigEntity::getIsDefault, true));
+                .eq(ModelConfigEntity::getIsDefault, true)
+                .and(w -> w.isNull(ModelConfigEntity::getModelType)
+                           .or().eq(ModelConfigEntity::getModelType, "chat")));
         for (ModelConfigEntity item : defaults) {
             item.setIsDefault(false);
             modelConfigMapper.updateById(item);
@@ -458,12 +502,16 @@ public class ModelConfigService {
     private void ensureDefaultExists() {
         long defaultCount = modelConfigMapper.selectCount(new LambdaQueryWrapper<ModelConfigEntity>()
                 .eq(ModelConfigEntity::getIsDefault, true)
-                .eq(ModelConfigEntity::getEnabled, true));
+                .eq(ModelConfigEntity::getEnabled, true)
+                .and(w -> w.isNull(ModelConfigEntity::getModelType)
+                           .or().eq(ModelConfigEntity::getModelType, "chat")));
         if (defaultCount > 0) {
             return;
         }
         ModelConfigEntity firstEnabled = modelConfigMapper.selectOne(new LambdaQueryWrapper<ModelConfigEntity>()
                 .eq(ModelConfigEntity::getEnabled, true)
+                .and(w -> w.isNull(ModelConfigEntity::getModelType)
+                           .or().eq(ModelConfigEntity::getModelType, "chat"))
                 .orderByAsc(ModelConfigEntity::getName)
                 .last("LIMIT 1"));
         if (firstEnabled != null) {

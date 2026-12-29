@@ -123,6 +123,9 @@
     <!-- Embedding 模型（RFC Embedding UI） -->
     <EmbeddingModelsSection />
 
+    <!-- 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：模型设置页挂载 Rerank 重排序模型配置区块；代码来源：AI生成 -->
+    <RerankModelsSection />
+
     <!-- Multimodal sidecar routing: text-only primary models can delegate
          image/video understanding to a vision/video model configured here. -->
     <MultimodalSidecarSection />
@@ -208,6 +211,8 @@ import type { ProviderInfo, ProviderModelInfo } from '@/types'
 import { useProviders } from './useProviders'
 import ProviderCard from './ProviderCard.vue'
 import EmbeddingModelsSection from './EmbeddingModelsSection.vue'
+// 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：引入 Rerank 模型配置区块组件；代码来源：AI生成
+import RerankModelsSection from './RerankModelsSection.vue'
 import MultimodalSidecarSection from './MultimodalSidecarSection.vue'
 // RFC-074 PR-1: defer modal JS until the user actually opens one — same
 // pattern as ChannelEditModal in commit 9300559b. Drops ~30KB from the

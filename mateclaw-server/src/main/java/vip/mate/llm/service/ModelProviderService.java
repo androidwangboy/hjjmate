@@ -131,7 +131,9 @@ public class ModelProviderService {
           .orderByAsc(ModelProviderEntity::getIsCustom)
           .orderByAsc(ModelProviderEntity::getName);
         List<ModelProviderEntity> providers = modelProviderMapper.selectList(qw);
+        // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：供应商对话模型列表仅聚合 chat 类型，隔离 embedding/rerank 模型；代码来源：AI生成
         Map<String, List<ModelConfigEntity>> modelsByProvider = modelConfigService.listModels().stream()
+                .filter(m -> ModelConfigService.isChatModelType(m.getModelType()))
                 .collect(Collectors.groupingBy(ModelConfigEntity::getProvider));
         // RFC-073: batch the runtime snapshots once so each toProviderInfo call is O(1)
         // instead of N pool/tracker round-trips per render.
@@ -473,6 +475,10 @@ public class ModelProviderService {
     private ProviderInfoDTO toProviderInfo(ModelProviderEntity provider,
                                            List<ModelConfigEntity> models,
                                            LivenessContext liveness) {
+        // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：ProviderInfoDTO 模型列表只包含 chat 模型，防止 rerank/embedding 进入对话模型选择与管理弹窗；代码来源：AI生成
+        models = models == null ? null : models.stream()
+                .filter(m -> ModelConfigService.isChatModelType(m.getModelType()))
+                .toList();
         ProviderInfoDTO dto = new ProviderInfoDTO();
         dto.setId(provider.getProviderId());
         dto.setName(provider.getName());
@@ -782,6 +788,8 @@ public class ModelProviderService {
                 continue;
             }
             for(ModelConfigEntity model : models){
+                // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：激活模型列表仅返回 chat 模型，排除 rerank/embedding；代码来源：AI生成
+                if (!ModelConfigService.isChatModelType(model.getModelType())) continue;
                 ProviderModelDTO dto = new ProviderModelDTO();
                 dto.setProviderId(provider.getProviderId());
                 dto.setGenerateKwargs(provider.getGenerateKwargs());

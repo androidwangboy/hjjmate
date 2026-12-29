@@ -209,6 +209,15 @@ public class WikiController {
             }
             kbService.updateEmbeddingModelId(id, embeddingModelId);
         }
+        // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：更新知识库接口支持绑定/解绑 Rerank 模型 rerankModelId；代码来源：AI生成
+        if (body.containsKey("rerankModelId")) {
+            Object v = body.get("rerankModelId");
+            Long rerankModelId = null;
+            if (v != null && !v.toString().isBlank()) {
+                rerankModelId = Long.valueOf(v.toString());
+            }
+            kbService.updateRerankModelId(id, rerankModelId);
+        }
         return R.ok(kbService.getById(id));
     }
 

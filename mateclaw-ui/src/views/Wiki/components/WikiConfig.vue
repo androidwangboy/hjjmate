@@ -19,6 +19,27 @@
       <WikiModelPicker v-model="embeddingModelId" :options="embeddingPickerOptions" :disabled="savingEmbedding" />
     </div>
 
+    <!-- ①a Rerank model -->
+    <!-- 修改人:祝奔；时间：2026-12-29T03:45:05.000Z；修改原因/内容：修复知识库 Rerank 下拉无模型问题：点击卡片刷新最新模型列表，并使用专用默认/空态文案；代码来源：AI生成 -->
+    <div class="config-card" @click="loadRerankModels">
+      <div class="config-card__head">
+        <div>
+          <div class="config-card__title">{{ t('wiki.configPanel.rerankModel') }}</div>
+          <div class="config-card__hint">{{ t('wiki.configPanel.rerankModelHint') }}</div>
+        </div>
+        <button class="btn-save" @click="saveRerankBinding" :disabled="savingRerank">
+          {{ savingRerank ? t('wiki.saving') : t('common.save') }}
+        </button>
+      </div>
+      <WikiModelPicker
+        v-model="rerankModelId"
+        :options="rerankPickerOptions"
+        :disabled="savingRerank"
+        :default-label="t('wiki.configPanel.rerankUseDefault')"
+        :empty-label="t('wiki.configPanel.rerankEmptyOptions')"
+      />
+    </div>
+
     <!-- ①b Ingest mode (RFC-051 PR-1b) -->
     <div class="config-card">
       <div class="config-card__head">
@@ -377,6 +398,26 @@ async function saveEmbeddingBinding() {
     console.error('[WikiConfig] Failed to save embedding binding', e)
   } finally {
     savingEmbedding.value = false
+  }
+}
+
+// ── Rerank model ──
+// 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：知识库 Rerank 模型绑定状态与保存逻辑（ID 以字符串传递避免 Snowflake 精度丢失）；代码来源：AI生成
+const rerankModelId = ref<string>('')
+const savingRerank = ref(false)
+
+async function saveRerankBinding() {
+  if (!store.currentKB) return
+  savingRerank.value = true
+  try {
+    await wikiApi.updateKB(store.currentKB.id, {
+      rerankModelId: rerankModelId.value === '' ? null : rerankModelId.value,
+    })
+    ;(store.currentKB as any).rerankModelId = rerankModelId.value === '' ? null : rerankModelId.value
+  } catch (e) {
+    console.error('[WikiConfig] Failed to save rerank binding', e)
+  } finally {
+    savingRerank.value = false
   }
 }
 
@@ -767,6 +808,19 @@ function buildPickerOptions(models: RawModel[]): ModelOption[] {
 
 const embeddingPickerOptions = computed<ModelOption[]>(() => buildPickerOptions(embeddingRawModels.value))
 
+// 修改人:祝奔；时间：2026-12-29T03:45:05.000Z；修改原因/内容：修复 Rerank 选项被 WikiModelPicker 按 chat 供应商 available 状态全部过滤的问题（Rerank 可用性独立测试/调用，不由 chat 探活或 chat 模型数决定）；代码来源：AI生成
+const rerankRawModels = ref<RawModel[]>([])
+const rerankPickerOptions = computed<ModelOption[]>(() =>
+  buildPickerOptions(rerankRawModels.value).map(o => ({ ...o, available: true }))
+)
+
+async function loadRerankModels() {
+  try {
+    const res: any = await modelApi.listByType('rerank')
+    rerankRawModels.value = ((res.data as RawModel[]) || []).filter(m => m.enabled !== false)
+  } catch (e) { console.error('[WikiConfig] Failed to load rerank models', e) }
+}
+
 // ── Lifecycle ──
 watch(() => store.currentKB, async () => {
   if (!store.currentKB) return
@@ -776,6 +830,10 @@ watch(() => store.currentKB, async () => {
   } catch { /* ignore */ }
   embeddingModelId.value = (store.currentKB as any)?.embeddingModelId
     ? String((store.currentKB as any).embeddingModelId) : ''
+  rerankModelId.value = (store.currentKB as any)?.rerankModelId
+    ? String((store.currentKB as any).rerankModelId) : ''
+  // 修改人:祝奔；时间：2026-12-29T03:45:28.000Z；修改原因/内容：知识库切换或面板加载时主动刷新 Rerank 列表；代码来源：AI生成
+  loadRerankModels()
   loadStepModels()
 }, { immediate: true })
 
@@ -783,6 +841,8 @@ loadProviderNames().then(() => {
   loadChatModels()
   loadEmbeddingModels()
 })
+// 修改人:祝奔；时间：2026-12-29T03:45:28.000Z；修改原因/内容：Rerank 列表独立加载，不依赖仅管理员可访问的 listProviders 接口成功返回；代码来源：AI生成
+loadRerankModels()
 </script>
 
 <style scoped>

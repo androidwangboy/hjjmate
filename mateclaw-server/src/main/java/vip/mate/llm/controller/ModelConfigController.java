@@ -6,11 +6,13 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 import vip.mate.common.result.R;
+import vip.mate.exception.MateClawException;
 import vip.mate.llm.model.*;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
 import vip.mate.llm.embedding.EmbeddingModelFactory;
+import vip.mate.llm.rerank.RerankService;
 import vip.mate.llm.service.ModelConfigService;
 import vip.mate.llm.service.ModelDiscoveryService;
 import vip.mate.llm.service.ModelProviderService;
@@ -36,6 +38,8 @@ public class ModelConfigController {
     private final ModelDiscoveryService modelDiscoveryService;
     private final EmbeddingModelFactory embeddingModelFactory;
     private final SystemSettingMapper systemSettingMapper;
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：注入 Rerank 调用服务用于模型连通性测试；代码来源：AI生成
+    private final RerankService rerankService;
 
     private static final String SYSTEM_SETTING_DEFAULT_EMBEDDING_ID = "embedding.default.model.id";
 
@@ -264,7 +268,8 @@ public class ModelConfigController {
 
     // ==================== Embedding 模型管理 ====================
 
-    @Operation(summary = "按类型筛选模型（chat / embedding），可选 modality 过滤")
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：按类型筛选接口注释支持 rerank 类型；代码来源：AI生成
+    @Operation(summary = "按类型筛选模型（chat / embedding / rerank），可选 modality 过滤")
     @GetMapping("/by-type")
     @RequireWorkspaceRole("member")
     public R<List<ModelConfigEntity>> listByType(
@@ -339,6 +344,81 @@ public class ModelConfigController {
             fresh.setSettingKey(SYSTEM_SETTING_DEFAULT_EMBEDDING_ID);
             fresh.setSettingValue(value);
             fresh.setDescription("Default embedding model id for wiki semantic search");
+            systemSettingMapper.insert(fresh);
+        }
+        return R.ok();
+    }
+
+    // ==================== Rerank 模型管理 ====================
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：新增 Rerank 模型连通性测试与系统默认模型查询/设置接口；代码来源：AI生成
+    private static final String SYSTEM_SETTING_DEFAULT_RERANK_ID = "rerank.default.model.id";
+
+    @Operation(summary = "测试 Rerank 模型连通性（对示例文档执行重排序验证 API key 与 /rerank 路径）")
+    @PostMapping("/rerank/{modelId}/test")
+    @RequireGlobalAdmin
+    public R<Map<String, Object>> testRerank(@PathVariable Long modelId) {
+        Map<String, Object> result = new HashMap<>();
+        try {
+            ModelConfigEntity config = modelConfigService.getModel(modelId);
+            if (!"rerank".equals(config.getModelType())) {
+                result.put("success", false);
+                result.put("message", "模型类型不是 rerank: " + config.getModelType());
+                return R.ok(result);
+            }
+            List<RerankService.RerankResult> results = rerankService.testRerank(config);
+            double topScore = results.isEmpty() ? 0.0 : results.get(0).score();
+            result.put("success", true);
+            result.put("topScore", topScore);
+            result.put("resultCount", results.size());
+            result.put("model", config.getModelName());
+            result.put("message", "连通性测试成功");
+        } catch (Exception e) {
+            log.warn("[RerankTest] modelId={} test failed", modelId, e);
+            result.put("success", false);
+            result.put("message", e.getMessage());
+        }
+        return R.ok(result);
+    }
+
+    @Operation(summary = "获取系统默认 Rerank 模型 ID")
+    @GetMapping("/rerank/default")
+    @RequireGlobalAdmin
+    public R<Map<String, Object>> getDefaultRerank() {
+        SystemSettingEntity entity = systemSettingMapper.selectOne(
+                new LambdaQueryWrapper<SystemSettingEntity>()
+                        .eq(SystemSettingEntity::getSettingKey, SYSTEM_SETTING_DEFAULT_RERANK_ID)
+                        .last("LIMIT 1"));
+        if (entity == null || entity.getSettingValue() == null || entity.getSettingValue().isBlank()) {
+            return R.ok(Map.of("defaultModelId", ""));
+        }
+        return R.ok(Map.of("defaultModelId", entity.getSettingValue()));
+    }
+
+    @Operation(summary = "设置系统默认 Rerank 模型（modelId 为空字符串表示清除）")
+    @PostMapping("/rerank/default")
+    @RequireGlobalAdmin
+    public R<Void> setDefaultRerank(@RequestBody Map<String, Object> body) {
+        Object v = body.get("modelId");
+        String value = v == null ? "" : v.toString().trim();
+        if (!value.isEmpty()) {
+            ModelConfigEntity config = modelConfigService.getModel(Long.valueOf(value));
+            if (!"rerank".equals(config.getModelType())) {
+                throw new MateClawException("err.llm.not_rerank_model", "所选模型不是 Rerank 类型");
+            }
+        }
+
+        SystemSettingEntity existing = systemSettingMapper.selectOne(
+                new LambdaQueryWrapper<SystemSettingEntity>()
+                        .eq(SystemSettingEntity::getSettingKey, SYSTEM_SETTING_DEFAULT_RERANK_ID)
+                        .last("LIMIT 1"));
+        if (existing != null) {
+            existing.setSettingValue(value);
+            systemSettingMapper.updateById(existing);
+        } else {
+            SystemSettingEntity fresh = new SystemSettingEntity();
+            fresh.setSettingKey(SYSTEM_SETTING_DEFAULT_RERANK_ID);
+            fresh.setSettingValue(value);
+            fresh.setDescription("Default rerank model id for wiki retrieval reranking");
             systemSettingMapper.insert(fresh);
         }
         return R.ok();

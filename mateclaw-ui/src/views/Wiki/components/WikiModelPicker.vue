@@ -79,8 +79,9 @@
               </div>
             </template>
 
-            <div v-if="filteredGroups.length === 0 && query" class="wmp-empty">
-              {{ t('wiki.configPanel.noModelMatch') }}
+            <!-- 修改人:祝奔；时间：2026-12-29T03:45:05.000Z；修改原因/内容：空查询且无可用分组时也展示空态提示（优先使用调用方传入的 emptyLabel），避免下拉空白无反馈；代码来源：AI生成 -->
+            <div v-if="filteredGroups.length === 0" class="wmp-empty">
+              {{ query ? t('wiki.configPanel.noModelMatch') : (emptyLabel || t('wiki.configPanel.noModelMatch')) }}
             </div>
           </div>
         </div>
@@ -114,6 +115,8 @@ const props = defineProps<{
   defaultLabel?: string
   /** Whether to show the "follow global default" option. Default: true */
   showDefault?: boolean
+  /** 修改人:祝奔；时间：2026-12-29T03:45:05.000Z；修改原因/内容：支持传入无可用模型时的自定义空态提示文案；代码来源：AI生成 */
+  emptyLabel?: string
 }>()
 
 const emit = defineEmits<{

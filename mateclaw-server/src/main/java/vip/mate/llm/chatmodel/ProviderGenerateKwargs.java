@@ -47,6 +47,8 @@ public final class ProviderGenerateKwargs {
             "customHeaders", "custom_headers",
             "completionsPath", "completions_path",
             "modelsPath", "models_path",
+            // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：rerankPath 属于 HTTP 路径配置，保留避免透传进 chat 请求体；代码来源：AI生成
+            "rerankPath", "rerank_path",
             "chatOptions", "chat_options"
     );
 

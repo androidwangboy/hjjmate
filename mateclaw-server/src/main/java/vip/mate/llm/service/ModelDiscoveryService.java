@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -15,6 +16,7 @@ import vip.mate.llm.chatmodel.OpenAiModelsPath;
 import vip.mate.llm.chatmodel.ProviderGenerateKwargs;
 import vip.mate.llm.model.*;
 import vip.mate.llm.oauth.OpenAIOAuthService;
+import vip.mate.llm.rerank.RerankService;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -270,6 +272,37 @@ public class ModelDiscoveryService {
         return EMBEDDING_MODEL_PREFIXES.stream().anyMatch(lower::startsWith);
     }
 
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：新增 rerank 模型 ID 识别与 /rerank 探针测试支持；代码来源：AI生成
+    /**
+     * Returns true when a model id identifies a rerank model (e.g.
+     * {@code BAAI/bge-reranker-v2-m3}, {@code jina-reranker-v2-base-multilingual},
+     * {@code rerank-v3.5}). Used to route probes/tests to {@code /rerank} and to
+     * persist inferred additions as {@code model_type='rerank'}.
+     */
+    public static boolean isRerankModelId(String modelId) {
+        return modelId != null && modelId.toLowerCase().contains("rerank");
+    }
+
+    private RerankService rerankService;
+
+    @Autowired
+    void setRerankService(RerankService rerankService) {
+        this.rerankService = rerankService;
+    }
+
+    private String probeRerankModel(ModelProviderEntity provider, String modelId) {
+        if (rerankService == null) {
+            throw new MateClawException("err.llm.rerank_unavailable", "Rerank 服务不可用");
+        }
+        ModelConfigEntity config = new ModelConfigEntity();
+        config.setProvider(provider.getProviderId());
+        config.setModelName(modelId);
+        config.setModelType("rerank");
+        List<RerankService.RerankResult> results = rerankService.testRerank(config);
+        double topScore = results.isEmpty() ? 0.0 : results.get(0).score();
+        return "Rerank OK · top score " + String.format(Locale.ROOT, "%.4f", topScore);
+    }
+
     /**
      * Defensive guard for code paths that persist a model id without going through
      * discovery (e.g. the manual "Add model" form). Throws a MateClawException with
@@ -312,11 +345,20 @@ public class ModelDiscoveryService {
                 dto.setProbeError("Embedding model — not chat-probeable");
                 continue;
             }
+            // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：rerank 模型在发现时使用 /rerank 接口探测而非 chat 探针，非 OpenAI 兼容协议给出明确提示；代码来源：AI生成
+            if (isRerankModelId(dto.getId()) && protocol != ModelProtocol.OPENAI_COMPATIBLE) {
+                dto.setProbeError("Rerank model requires an OpenAI-compatible provider (/rerank)");
+                continue;
+            }
             futures.add(CompletableFuture.runAsync(() -> {
                 try { sem.acquire(); }
                 catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
                 try {
-                    sendTestPrompt(provider, protocol, dto.getId());
+                    if (isRerankModelId(dto.getId())) {
+                        probeRerankModel(provider, dto.getId());
+                    } else {
+                        sendTestPrompt(provider, protocol, dto.getId());
+                    }
                     dto.setProbeOk(true);
                 } catch (Exception e) {
                     dto.setProbeOk(false);
@@ -394,7 +436,10 @@ public class ModelDiscoveryService {
         long start = System.currentTimeMillis();
 
         try {
-            String response = sendTestPrompt(provider, protocol, modelId);
+            // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：单模型测试对 rerank 模型走 /rerank 测试而非 chat completions；代码来源：AI生成
+            String response = isRerankModelId(modelId)
+                    ? probeRerankModel(provider, modelId)
+                    : sendTestPrompt(provider, protocol, modelId);
             long latency = System.currentTimeMillis() - start;
             return TestResult.ok(latency, response);
         } catch (Exception e) {
@@ -423,7 +468,9 @@ public class ModelDiscoveryService {
                 skipped++;
                 continue;
             }
-            modelConfigService.addModelToProvider(providerId, modelId, modelId, false);
+            // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：批量添加时识别 rerank 模型并写入 model_type=rerank，避免被当成 chat 模型；代码来源：AI生成
+            String modelType = isRerankModelId(modelId) ? "rerank" : "chat";
+            modelConfigService.addModelToProvider(providerId, modelId, modelId, false, modelType);
             added++;
         }
         if (skipped > 0) {

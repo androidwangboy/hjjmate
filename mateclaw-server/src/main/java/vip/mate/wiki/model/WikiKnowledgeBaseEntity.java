@@ -64,6 +64,14 @@ public class WikiKnowledgeBaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long embeddingModelId;
 
+    // 修改人:祝奔；时间：2026-12-29T03:22:59.000Z；修改原因/内容：知识库新增绑定 Rerank 模型 ID 字段，NULL 表示使用系统默认（未配置则不启用重排序）；代码来源：AI生成
+    /**
+     * 绑定的 Rerank 模型 ID（mate_model_config.id，model_type='rerank'）。
+     * NULL = 使用系统默认（mate_system_setting 的 rerank.default.model.id），再无则不启用重排序。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long rerankModelId;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

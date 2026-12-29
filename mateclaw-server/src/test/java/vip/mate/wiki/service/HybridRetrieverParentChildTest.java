@@ -2,6 +2,9 @@ package vip.mate.wiki.service;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.mockito.ArgumentCaptor;
+import vip.mate.llm.model.ModelConfigEntity;
+import vip.mate.llm.rerank.RerankService;
 import vip.mate.wiki.WikiProperties;
 import vip.mate.wiki.metrics.WikiMetrics;
 import vip.mate.wiki.model.WikiChildChunkEntity;
@@ -87,5 +90,61 @@ class HybridRetrieverParentChildTest {
         assertThat(hits.get(0).snippet()).isEqualTo("child-a-high");
         assertThat(hits.get(0).chunkId()).isEqualTo(100L);
         assertThat(hits.get(1).parentContent()).isEqualTo("PARENT-200-FULL-CONTEXT");
+    }
+
+    // 修改人:祝奔；时间：2026-12-29T06:04:54.000Z；修改原因/内容：方案一——补 parent_child + rerank 组合测试，验证长父块命中靠后时 rerank 文档保留命中窗口且分数按重排结果替换；代码来源：AI生成
+    @Test
+    void parentChildRerankKeepsQueryHitWindowInLongParentDocument() {
+        final String query = "UNIQUE_QUERY_TOKEN";
+        WikiPageService pageService = mock(WikiPageService.class);
+        WikiChunkService chunkService = mock(WikiChunkService.class);
+        WikiEmbeddingService embeddingService = mock(WikiEmbeddingService.class);
+        WikiProperties properties = new WikiProperties();
+        WikiPageMapper pageMapper = mock(WikiPageMapper.class);
+        WikiMetrics metrics = mock(WikiMetrics.class);
+        WikiContentNormalizer contentNormalizer = mock(WikiContentNormalizer.class);
+        WikiRerankService wikiRerankService = mock(WikiRerankService.class);
+
+        HybridRetriever retriever = new HybridRetriever(pageService, chunkService, embeddingService,
+                properties, pageMapper, metrics, contentNormalizer);
+        ReflectionTestUtils.setField(retriever, "wikiRerankService", wikiRerankService);
+
+        when(embeddingService.isAvailable()).thenReturn(true);
+        when(embeddingService.embedQuery(eq(1L), eq(query))).thenReturn(new float[]{1f, 0f});
+
+        WikiKnowledgeBaseService kbService = mock(WikiKnowledgeBaseService.class);
+        WikiKnowledgeBaseEntity kb = new WikiKnowledgeBaseEntity();
+        kb.setConfigContent("{\"chunkStrategy\":\"parent_child\"}");
+        when(kbService.getById(1L)).thenReturn(kb);
+        ReflectionTestUtils.setField(retriever, "kbService", kbService);
+
+        WikiChildChunkMapper childMapper = mock(WikiChildChunkMapper.class);
+        when(childMapper.selectList(any())).thenReturn(List.of(
+                child(1L, 100L, "child-a-low", new float[]{0.6f, 0.8f}),
+                child(2L, 100L, "child-a-high", new float[]{0.99f, 0.1f})
+        ));
+        ReflectionTestUtils.setField(retriever, "childChunkMapper", childMapper);
+
+        String longParentContent = "A".repeat(5000) + query + "B".repeat(5000);
+        when(chunkService.listByIds(anyCollection())).thenReturn(List.of(parent(100L, longParentContent)));
+
+        ModelConfigEntity rerankModel = new ModelConfigEntity();
+        rerankModel.setModelType("rerank");
+        when(wikiRerankService.resolveModel(1L)).thenReturn(rerankModel);
+        when(wikiRerankService.rerank(eq(1L), eq(query), anyList(), anyInt()))
+                .thenReturn(List.of(new RerankService.RerankResult(0, 0.91)));
+
+        List<HybridRetriever.ChunkHit> hits = retriever.searchChunks(1L, query, 5);
+
+        assertThat(hits).hasSize(1);
+        assertThat(hits.get(0).parentChunkId()).isEqualTo(100L);
+        assertThat(hits.get(0).score()).isEqualTo(0.91f);
+        // 命中词在父块第 5000 字之后，旧逻辑硬截前 4000 字会丢掉；新逻辑必须保留命中窗口
+        ArgumentCaptor<List<String>> docsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(wikiRerankService).rerank(eq(1L), eq(query), docsCaptor.capture(), eq(1));
+        String doc = docsCaptor.getValue().get(0);
+        assertThat(doc).contains(query);
+        assertThat(doc).contains("child-a-high");
+        assertThat(doc.length()).isLessThanOrEqualTo(4000);
     }
 }
